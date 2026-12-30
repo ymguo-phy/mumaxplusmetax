@@ -64,7 +64,7 @@ Field evalThermalNoise(const Ferromagnet* magnet) {
     for (int c = 0; c < 3; c++) {
       checkRandResult(generateRandNormal(magnet->randomGenerator, tmp.get(), N + 1,
                                          mean, stddev));
-      checkCudaError(cudaMemcpyAsync(noise.device_ptr(c), tmp.get(), N * sizeof(real),
+      checkCudaError(gpuCopy(noise.device_ptr(c), tmp.get(), N * sizeof(real),
                                      cudaMemcpyDeviceToDevice, getCudaStream()));
     }
   } else {

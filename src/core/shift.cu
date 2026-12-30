@@ -65,7 +65,7 @@ int calculateShiftDirection(const Field& field,
       // TODO: What if coo not in geometry?
       int idx = grid.coord2index(coo);
       real value;
-      checkCudaError(cudaMemcpy(&value, field.device_ptr(comp) + idx, sizeof(real),
+      checkCudaError(gpuCopy(&value, field.device_ptr(comp) + idx, sizeof(real),
                                 cudaMemcpyDeviceToHost));
       (&leftValue.x)[comp] = value;
     }

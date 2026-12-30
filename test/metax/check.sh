@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Linux smoke test. Usage: bash test/metax/check.sh [host|probe|compile|full]
+# Linux smoke test. Usage: bash test/metax/check.sh [host|probe|compile|full|compare]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 stage=${1:-probe}
 backend=${MUMAXPLUS_BACKEND:-METAX}
+variant=${MUMAXPLUS_VARIANT:-BASELINE}
 precision=${MUMAXPLUS_FP_PRECISION:-SINGLE}
 root=${MUMAXPLUS_BUILD_ROOT:-"$PWD/build/check"}
 jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-4}
 case "$stage" in
-  host|probe|compile|full) ;;
-  *) echo "Expected host, probe, compile or full" >&2; exit 2 ;;
+  host|probe|compile|full|compare) ;;
+  *) echo "Expected host, probe, compile, full or compare" >&2; exit 2 ;;
+esac
+case "$variant" in
+  BASELINE|V03) ;;
+  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE or V03" >&2; exit 2 ;;
 esac
 if [[ "$stage" == host ]]; then
   cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
@@ -33,8 +38,20 @@ case "$backend" in
   *) echo "Expected MUMAXPLUS_BACKEND=METAX or CUDA" >&2; exit 2 ;;
 esac
 
-common=(-DMUMAXPLUS_BACKEND="$backend" -DCMAKE_BUILD_TYPE=Release)
-probe="$root/$backend/probe"
+if [[ "$stage" == compare ]]; then
+  for mode in BASELINE V03; do
+    MUMAXPLUS_VARIANT="$mode" bash test/metax/check.sh full
+  done
+  "${PYTHON:-python3}" test/metax/compare.py --backend "$backend" --precision "$precision" \
+    --baseline "$root/$backend/BASELINE/$precision/src/bindings" \
+    --optimized "$root/$backend/V03/$precision/src/bindings" \
+    --repeats "${MUMAXPLUS_REPEATS:-7}" --output "$root/$backend/compare-$precision.json"
+  exit 0
+fi
+
+common=(-DMUMAXPLUS_BACKEND="$backend" -DMUMAXPLUS_VARIANT="$variant"
+        -DMUMAXPLUS_SYNC_LAUNCHES=OFF -DCMAKE_BUILD_TYPE=Release)
+probe="$root/$backend/$variant/probe"
 cmake -S . -B "$probe" "${common[@]}" -DMUMAXPLUS_PROBE_ONLY=ON
 cmake --build "$probe" --parallel "$jobs"
 if [[ "$stage" == compile ]]; then
@@ -56,7 +73,7 @@ if [[ ! -f src/bindings/pybind11/CMakeLists.txt ]]; then
 fi
 exe=$("$py" -c 'import sys; print(sys.executable)')
 module="_mumaxpluscpp_${precision,,}"
-build="$root/$backend/$precision"
+build="$root/$backend/$variant/$precision"
 cmake -S . -B "$build" "${common[@]}" -DFP_PRECISION="$precision" \
   -DMUMAX_MODULE_NAME="$module" -DPYTHON_EXECUTABLE="$exe"
 cmake --build "$build" --target "$module" --parallel "$jobs"
@@ -64,14 +81,16 @@ export MUMAXPLUS_FP_PRECISION="$precision"
 export PYTHONSAFEPATH=1
 export PYTHONPATH="$build/src/bindings:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export MPLBACKEND=Agg
-"$py" - "$backend" "$precision" "$build" <<'PY'
+"$py" - "$backend" "$precision" "$build" "$variant" <<'PY'
 from pathlib import Path
 import sys
 import mumaxplus as mx
 
-backend, precision, build = sys.argv[1:]
+backend, precision, build, variant = sys.argv[1:]
 binary = Path(mx._cpp.__file__).resolve()
-print(f"Loaded {mx.GPU_BACKEND} {mx.FP_PRECISION} from {binary}")
+print(f"Loaded {mx.GPU_BACKEND} {mx.GPU_VARIANT} {mx.FP_PRECISION} from {binary}")
+if mx.GPU_VARIANT != variant:
+    raise SystemExit("Wrong optimization variant")
 if (mx.GPU_BACKEND, mx.FP_PRECISION) != (backend, precision) or not binary.is_relative_to(
     Path(build).resolve()
 ):
@@ -82,5 +101,5 @@ if [[ "$stage" == compile ]]; then
   echo "Compile and import checks passed. GPU execution was not tested."
   exit 0
 fi
-"$py" -m pytest -qs test/metax/test_physics.py test/metax/reduction_test.py \
+"$py" -m pytest -qs test/metax/test_physics.py test/metax/reduction_test.py test/metax/test_v03.py \
   test/test_gamma.py test/test_strayfield.py

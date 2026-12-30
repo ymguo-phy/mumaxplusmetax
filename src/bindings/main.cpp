@@ -1,7 +1,14 @@
 #include "wrappers.hpp"
+#include "cudastream.hpp"
 
 PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
   m.attr("FP_PRECISION") = FP_PRECISION;
+  m.def("synchronize", &synchronizeGpu, "Wait for the MuMax+ stream.");
+#ifdef MUMAXPLUS_OPTIMIZED
+  m.attr("GPU_VARIANT") = "V03";
+#else
+  m.attr("GPU_VARIANT") = "BASELINE";
+#endif
 #ifdef MUMAXPLUS_METAX
   m.attr("GPU_BACKEND") = "METAX";
 #else

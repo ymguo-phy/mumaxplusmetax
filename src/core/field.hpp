@@ -99,10 +99,27 @@ struct CuField {
 
  private:
   real** ptrs;
+#ifdef MUMAXPLUS_OPTIMIZED
+  // The launch copies this tiny table by value. Bigger tensors use ptrs.
+  real* direct[3]{};
+#endif
+  __device__ real* component(int c) const {
+#ifdef MUMAXPLUS_OPTIMIZED
+    if (ncomp <= 3)
+      return direct[c];
+#endif
+    return ptrs[c];
+  }
 
  public:
   explicit CuField(const Field* f)
-      : system(f->system()->cu()), ncomp(f->ncomp()), ptrs(f->bufferPtrs_.get()) {}
+      : system(f->system()->cu()), ncomp(f->ncomp()), ptrs(f->bufferPtrs_.get()) {
+#ifdef MUMAXPLUS_OPTIMIZED
+    if (ncomp <= 3 && !f->buffers_.empty())
+      for (int c = 0; c < ncomp; ++c)
+        direct[c] = f->device_ptr(c);
+#endif
+  }
 
   __device__ bool cellInGrid(int) const;
   __device__ bool cellInGrid(int3) const;
@@ -151,7 +168,7 @@ __device__ inline bool CuField::cellInRegion(unsigned int region_idx, int3 coo) 
 }
 
 __device__ inline real CuField::valueAt(int idx, int comp) const {
-  return ptrs[comp][idx];
+  return component(comp)[idx];
 }
 
 __device__ inline real CuField::valueAt(int3 coo, int comp) const {
@@ -159,7 +176,7 @@ __device__ inline real CuField::valueAt(int3 coo, int comp) const {
 }
 
 __device__ inline real3 CuField::vectorAt(int idx) const {
-  return real3{ptrs[0][idx], ptrs[1][idx], ptrs[2][idx]};
+  return real3{component(0)[idx], component(1)[idx], component(2)[idx]};
 }
 
 __device__ inline real3 CuField::vectorAt(int3 coo) const {
@@ -167,7 +184,7 @@ __device__ inline real3 CuField::vectorAt(int3 coo) const {
 }
 
 __device__ inline real3 CuField::vectorAt(int idx, int3 comps) const {
-  return real3{ptrs[comps.x][idx], ptrs[comps.y][idx], ptrs[comps.z][idx]};
+  return real3{component(comps.x)[idx], component(comps.y)[idx], component(comps.z)[idx]};
 }
 
 __device__ inline real3 CuField::vectorAt(int3 coo, int3 comps) const {
@@ -175,11 +192,11 @@ __device__ inline real3 CuField::vectorAt(int3 coo, int3 comps) const {
 }
 
 __device__ inline void CuField::setValueInCell(int idx, int comp, real value) {
-  ptrs[comp][idx] = value;
+  component(comp)[idx] = value;
 }
 
 __device__ inline void CuField::setVectorInCell(int idx, real3 vec) {
-  ptrs[0][idx] = vec.x;
-  ptrs[1][idx] = vec.y;
-  ptrs[2][idx] = vec.z;
+  component(0)[idx] = vec.x;
+  component(1)[idx] = vec.y;
+  component(2)[idx] = vec.z;
 }

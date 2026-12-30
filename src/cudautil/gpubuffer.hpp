@@ -76,7 +76,7 @@ template <class T>
 inline GpuBuffer<T>::GpuBuffer(const std::vector<T>& other) {
   allocate(other.size());
   if (size_ > 0) {
-    checkCudaError(cudaMemcpyAsync(ptr_, other.data(), size_ * sizeof(T),
+    checkCudaError(gpuCopy(ptr_, other.data(), size_ * sizeof(T),
                                    cudaMemcpyHostToDevice, getCudaStream()));
   }
 }
@@ -85,7 +85,7 @@ template <class T>
 inline GpuBuffer<T>::GpuBuffer(int N, T* data) {
   allocate(N);
   if (size_ > 0) {
-    checkCudaError(cudaMemcpyAsync(ptr_, data, size_ * sizeof(T),
+    checkCudaError(gpuCopy(ptr_, data, size_ * sizeof(T),
                                    cudaMemcpyHostToDevice, getCudaStream()));
   }
 }
@@ -95,7 +95,7 @@ inline GpuBuffer<T>::GpuBuffer(const GpuBuffer& other) {
   allocate(other.size());
   if (size_ == 0)
     return;
-  checkCudaError(cudaMemcpyAsync(ptr_, other.ptr_, size_ * sizeof(T),
+  checkCudaError(gpuCopy(ptr_, other.ptr_, size_ * sizeof(T),
                                  cudaMemcpyDeviceToDevice, getCudaStream()));
 }
 
@@ -112,7 +112,7 @@ template <class T>
 inline GpuBuffer<T>& GpuBuffer<T>::operator=(const GpuBuffer<T>& other) {
   allocate(other.size());
   if (size_ > 0) {
-    checkCudaError(cudaMemcpyAsync(ptr_, other.ptr_, size_ * sizeof(T),
+    checkCudaError(gpuCopy(ptr_, other.ptr_, size_ * sizeof(T),
                                    cudaMemcpyDeviceToDevice, getCudaStream()));
   }
   return *this;
@@ -156,7 +156,7 @@ template <class T>
 inline T* GpuBuffer<T>::getHostCopy() const {
   T* data = new T[size_];
   if (size_ > 0) {
-    checkCudaError(cudaMemcpyAsync(data, ptr_, size_ * sizeof(T),
+    checkCudaError(gpuCopy(data, ptr_, size_ * sizeof(T),
                                    cudaMemcpyDeviceToHost, getCudaStream()));
   }
   return data;
@@ -166,7 +166,7 @@ template <class T>
 inline std::vector<T> GpuBuffer<T>::getData() const {
   std::vector<T> vec(size_);
   if (size_ > 0) {
-    checkCudaError(cudaMemcpyAsync(vec.data(), ptr_, size_ * sizeof(T),
+    checkCudaError(gpuCopy(vec.data(), ptr_, size_ * sizeof(T),
                                    cudaMemcpyDeviceToHost, getCudaStream()));
   }
   return vec;

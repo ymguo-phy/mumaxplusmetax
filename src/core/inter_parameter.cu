@@ -79,7 +79,7 @@ void InterParameter::setBetween(unsigned int i, unsigned int j, real value) {
   }
 
   // Update GPU memory directly at (i, j)
-  checkCudaError(cudaMemcpy(&valuesBuffer_.get()[getLutIndex(i, j)], &value,
+  checkCudaError(gpuCopy(&valuesBuffer_.get()[getLutIndex(i, j)], &value,
                             sizeof(real), cudaMemcpyHostToDevice));
   return;
 }
@@ -110,7 +110,7 @@ real InterParameter::getBetween(unsigned int i, unsigned int j) const {
 
   // legally copy single value from device to host
   real hostValue;
-  checkCudaError(cudaMemcpy(&hostValue, &valuesBuffer_.get()[getLutIndex(i, j)],
+  checkCudaError(gpuCopy(&hostValue, &valuesBuffer_.get()[getLutIndex(i, j)],
                             sizeof(real), cudaMemcpyDeviceToHost));
   return hostValue;
 }

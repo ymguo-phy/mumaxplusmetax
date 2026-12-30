@@ -60,7 +60,7 @@ lsReal maxAbsValue(const GVec& x) {
 
   // copy the result to the host and return
   lsReal result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), 1 * sizeof(lsReal),
+  checkCudaError(gpuCopy(&result, d_result.get(), 1 * sizeof(lsReal),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }
@@ -103,7 +103,7 @@ lsReal dotSum(const GVec& x1, const GVec& x2) {
                             (int)x1.size());
   // copy the result to the host and return
   lsReal result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), sizeof(lsReal),
+  checkCudaError(gpuCopy(&result, d_result.get(), sizeof(lsReal),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }

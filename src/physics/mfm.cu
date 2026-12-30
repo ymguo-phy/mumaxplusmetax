@@ -149,7 +149,7 @@ MFM::MFM(const MumaxWorld* world, const Grid grid, std::string name)
 Field MFM::eval() const {
   GpuBuffer<bool> crashed(1);  // Parameter to check if the tip hit the sample
   bool init = false;
-  checkCudaError(cudaMemcpyAsync(crashed.get(), &init, sizeof(bool),
+  checkCudaError(gpuCopy(crashed.get(), &init, sizeof(bool),
                                  cudaMemcpyHostToDevice, getCudaStream()));
 
   Field mfm(system_, 1, 0);
@@ -180,7 +180,7 @@ Field MFM::eval() const {
                crashed.get());
 
     bool crashedResult;
-    checkCudaError(cudaMemcpyAsync(&crashedResult, crashed.get(), sizeof(bool),
+    checkCudaError(gpuCopy(&crashedResult, crashed.get(), sizeof(bool),
                                    cudaMemcpyDeviceToHost, getCudaStream()));
 
     if (crashedResult) {

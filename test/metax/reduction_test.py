@@ -6,7 +6,10 @@ import pytest
 from mumaxplus import Ferromagnet, Grid, NcAfm, World
 
 
-@pytest.mark.parametrize("n", [1, 31, 32, 33, 63, 64, 65, 255, 256, 257, 513])
+@pytest.mark.parametrize(
+    "n", [1, 31, 32, 33, 63, 64, 65, 255, 256, 257, 513,
+          4095, 4096, 4097, 262145, 262401]
+)
 def test_masked_average_and_max_torque(n):
     """Only the last active cell tilts out of the applied field direction."""
     world = World((1e-9, 1e-9, 1e-9))

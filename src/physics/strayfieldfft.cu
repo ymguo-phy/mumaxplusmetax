@@ -203,6 +203,9 @@ StrayFieldFFTExecutor::~StrayFieldFFTExecutor() {
 }
 
 void StrayFieldFFTExecutor::releaseResources() noexcept {
+#ifdef MUMAXPLUS_OPTIMIZED
+  synchronizeGpu();
+#endif
   if (backwardReady)
     cufftDestroy(backwardPlan);
   if (forwardReady)

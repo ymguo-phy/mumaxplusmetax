@@ -75,8 +75,14 @@ std::vector<FM_FieldQuantity> Relaxer::getTorque() {
 
 real Relaxer::calcTorque(std::vector<FM_FieldQuantity> torque) {
   real t = 0;
-  for (size_t i = 0; i < torque.size(); i++)
+  for (size_t i = 0; i < torque.size(); i++) {
+#ifdef MUMAXPLUS_OPTIMIZED
+    const Field value = torque[i].eval();
+    t += dotSum(value, value);
+#else
     t += dotSum(torque[i].eval(), torque[i].eval());
+#endif
+  }
   return t;
 }
 

@@ -33,7 +33,7 @@ void Parameter::set(const Field& values) {
   if (isUniformField(values)) {
     real* value = values.device_ptr(0);
     checkCudaError(
-        cudaMemcpy(&uniformValue_, value, sizeof(real), cudaMemcpyDeviceToHost));
+        gpuCopy(&uniformValue_, value, sizeof(real), cudaMemcpyDeviceToHost));
     if (staticField_) {
       delete staticField_;
       staticField_ = nullptr;
@@ -137,11 +137,11 @@ void VectorParameter::set(const Field& values) {
     real* valueZ = values.device_ptr(2);
 
     checkCudaError(
-        cudaMemcpy(&uniformValue_.x, valueX, sizeof(real), cudaMemcpyDeviceToHost));
+        gpuCopy(&uniformValue_.x, valueX, sizeof(real), cudaMemcpyDeviceToHost));
     checkCudaError(
-        cudaMemcpy(&uniformValue_.y, valueY, sizeof(real), cudaMemcpyDeviceToHost));
+        gpuCopy(&uniformValue_.y, valueY, sizeof(real), cudaMemcpyDeviceToHost));
     checkCudaError(
-        cudaMemcpy(&uniformValue_.z, valueZ, sizeof(real), cudaMemcpyDeviceToHost));
+        gpuCopy(&uniformValue_.z, valueZ, sizeof(real), cudaMemcpyDeviceToHost));
     if (staticField_) {
       delete staticField_;
       staticField_ = nullptr;

@@ -2,7 +2,7 @@
 
 # mumax⁺
 
-**沐曦 MXMACA 移植分支** · [构建与实机验证指南](METAX.md) · `bash test/metax/check.sh probe`
+**沐曦 MXMACA 移植分支** · [V0.3 构建和对比指南](METAX.md) · `bash test/metax/check.sh compare`
 
 A versatile and extensible GPU-accelerated micromagnetic simulator written in C++ and CUDA with a Python interface. This project is in development alongside [mumax³](https://github.com/mumax/3).
 If you have any questions, feel free to use the [mumax⁺ GitHub Discussions](https://github.com/mumax/plus/discussions).

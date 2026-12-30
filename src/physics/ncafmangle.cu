@@ -111,7 +111,7 @@ real evalMaxAngle(const Ferromagnet* sub1, const Ferromagnet* sub2) {
   cudaLaunchReductionKernel(k_maxAngle, d_result.get(), m1, m2, ms1, ms2);
 
   real result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), 1 * sizeof(real),
+  checkCudaError(gpuCopy(&result, d_result.get(), 1 * sizeof(real),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }

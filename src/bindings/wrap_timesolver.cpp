@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "butchertableau.hpp"
+#include "cudastream.hpp"
 #include "dynamicequation.hpp"
 #include "field.hpp"
 #include "fieldquantity.hpp"
@@ -30,8 +31,13 @@ void wrap_timesolver(py::module& m) {
       .def_property("sensible_timestep_default", &TimeSolver::sensibleTimestepDefault,
                     &TimeSolver::setSensibleTimestepDefault)
       .def_property("upper_bound", &TimeSolver::upperBound, &TimeSolver::setUpperBound)
+#ifdef MUMAXPLUS_OPTIMIZED
+      .def("step", [](TimeSolver& s) { s.step(); synchronizeGpu(); })
+      .def("steps", [](TimeSolver& s, unsigned int n) { s.steps(n); synchronizeGpu(); })
+#else
       .def("step", &TimeSolver::step)
       .def("steps", &TimeSolver::steps)
+#endif
       .def_property("timestep", &TimeSolver::timestep, &TimeSolver::setTimeStep)
       .def_property("adaptive_timestep", &TimeSolver::hasAdaptiveTimeStep,
                     [](TimeSolver& solver, bool adaptive) {
@@ -41,6 +47,14 @@ void wrap_timesolver(py::module& m) {
                         solver.disableAdaptiveTimeStep();
                       }
                     })
+#ifdef MUMAXPLUS_OPTIMIZED
+      .def("run", [](TimeSolver& s, real duration) { s.run(duration); synchronizeGpu(); })
+      .def("run_while", [](TimeSolver& s, std::function<bool()> condition) {
+        s.runwhile(condition);
+        synchronizeGpu();
+      });
+#else
       .def("run", &TimeSolver::run)
       .def("run_while", &TimeSolver::runwhile);
+#endif
 }

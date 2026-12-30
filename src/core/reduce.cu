@@ -8,6 +8,119 @@
 #include "gpubuffer.hpp"
 #include "reduce.hpp"
 
+#ifdef MUMAXPLUS_OPTIMIZED
+namespace {
+
+// Keep small grids on the original one-block path. Cap partials at one
+// block so the second pass needs only one load per thread, even on huge grids.
+constexpr int twoPassThreshold = 4096;
+constexpr unsigned int cellsPerBlock = 4 * BLOCKDIM;
+
+unsigned int partialCount(unsigned int n) {
+  const unsigned int requested = (n + cellsPerBlock - 1) / cellsPerBlock;
+  return requested < BLOCKDIM ? requested : BLOCKDIM;
+}
+
+enum class Reduction { MaxAbs, MaxNorm, Average, Dot };
+
+template <Reduction op>
+__device__ inline real reduceBlock(real value, real* shared) {
+  const unsigned int tid = threadIdx.x;
+  shared[tid] = value;
+  __syncthreads();
+  for (unsigned int step = BLOCKDIM / 2; step > 0; step >>= 1) {
+    if (tid < step) {
+      const real other = shared[tid + step];
+      if (op == Reduction::MaxAbs || op == Reduction::MaxNorm) {
+        if (other > shared[tid])
+          shared[tid] = other;
+      } else {
+        shared[tid] += other;
+      }
+    }
+    __syncthreads();
+  }
+  return shared[0];
+}
+
+template <Reduction op>
+__global__ void k_fieldPartials(real* partials, CuField f, int comp, CuField g,
+                                unsigned int blocksPerComponent) {
+  __shared__ real scratch[BLOCKDIM];
+  const unsigned int ncells = f.system.grid.ncells();
+  unsigned int tile = blockIdx.x;
+  if (op == Reduction::Average) {
+    comp += tile / blocksPerComponent;
+    tile %= blocksPerComponent;
+  }
+  const unsigned int stride = blockDim.x * blocksPerComponent;
+  real value = 0;
+  for (unsigned int i = tile * blockDim.x + threadIdx.x; i < ncells;
+       i += stride) {
+    if (!f.cellInGeometry(i))
+      continue;
+    if (op == Reduction::MaxNorm) {
+      // norm(v) = sqrt(dot(v,v)). Take the root once, after the final max.
+      const real3 v = f.vectorAt(i);
+      const real squared = dot(v, v);
+      if (squared > value)
+        value = squared;
+    } else if (op == Reduction::MaxAbs) {
+      for (int c = 0; c < f.ncomp; ++c) {
+        const real magnitude = abs(f.valueAt(i, c));
+        if (magnitude > value)
+          value = magnitude;
+      }
+    } else if (op == Reduction::Average) {
+      value += f.valueAt(i, comp);
+    } else {
+      for (int c = 0; c < f.ncomp; ++c)
+        value += f.valueAt(i, c) * g.valueAt(i, c);
+    }
+  }
+  // Inactive lanes contribute zero and still participate in every barrier.
+  const real partial = reduceBlock<op>(value, scratch);
+  if (threadIdx.x == 0)
+    partials[blockIdx.x] = partial;
+}
+
+template <Reduction op>
+__global__ void k_finishReduction(const real* partials, unsigned int count,
+                                  int cellsInGeo, real* output) {
+  __shared__ real scratch[BLOCKDIM];
+  const unsigned int index = blockIdx.x * count + threadIdx.x;
+  const real value = threadIdx.x < count ? partials[index] : real(0);
+  real result = reduceBlock<op>(value, scratch);
+  if (threadIdx.x == 0) {
+    if (op == Reduction::MaxNorm)
+      result = sqrt(result);
+    if (op == Reduction::Average)
+      result /= cellsInGeo;
+    // Only the single-block scalar case aliases the input after the barrier.
+    output[blockIdx.x] = result;
+  }
+}
+
+template <Reduction op>
+real reduceLargeField(const Field& field, int comp = 0, const Field* other = nullptr) {
+  const CuField f = field.cu();
+  const unsigned int blocks = partialCount(f.system.grid.ncells());
+  const int cellsInGeo = op == Reduction::Average ? field.system()->cellsInGeo() : 1;
+  GpuBuffer<real> partials(blocks);
+  cudaLaunchBlocks(blocks, k_fieldPartials<op>, partials.get(), f, comp,
+                   other ? other->cu() : f, blocks);
+  cudaLaunchReductionKernel(k_finishReduction<op>,
+                            static_cast<const real*>(partials.get()), blocks,
+                            cellsInGeo, partials.get());
+  real result;
+  checkCudaError(gpuCopy(&result, partials.get(), sizeof(real),
+                                 cudaMemcpyDeviceToHost, getCudaStream()));
+  return result;
+}
+
+}  // namespace
+#endif
+
 __global__ void k_maxAbsValue(real* result, CuField f) {
   // Reduce to a block
   __shared__ real sdata[BLOCKDIM];
@@ -40,12 +153,16 @@ __global__ void k_maxAbsValue(real* result, CuField f) {
 }
 
 real maxAbsValue(const Field& f) {
+#ifdef MUMAXPLUS_OPTIMIZED
+  if (f.grid().ncells() >= twoPassThreshold)
+    return reduceLargeField<Reduction::MaxAbs>(f);
+#endif
   GpuBuffer<real> d_result(1);
   cudaLaunchReductionKernel(k_maxAbsValue, d_result.get(), f.cu());
 
   // copy the result to the host and return
   real result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), 1 * sizeof(real),
+  checkCudaError(gpuCopy(&result, d_result.get(), 1 * sizeof(real),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }
@@ -87,17 +204,25 @@ real maxVecNorm(const Field& f) {
     throw std::runtime_error("the input field of maxVecNorm should have 3 components");
   }
 
+#ifdef MUMAXPLUS_OPTIMIZED
+  if (f.grid().ncells() >= twoPassThreshold)
+    return reduceLargeField<Reduction::MaxNorm>(f);
+#endif
   GpuBuffer<real> d_result(1);
   cudaLaunchReductionKernel(k_maxVecNorm, d_result.get(), f.cu());
 
   // copy the result to the host and return
   real result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), 1 * sizeof(real),
+  checkCudaError(gpuCopy(&result, d_result.get(), 1 * sizeof(real),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }
 
 __global__ void k_average(real* result, CuField f, int comp, int cellsingeo) {
+#ifdef MUMAXPLUS_OPTIMIZED
+  comp += blockIdx.x;
+  result += blockIdx.x;
+#endif
   __shared__ real sdata[BLOCKDIM];
   int tid = threadIdx.x;
   int ncells = f.system.grid.ncells();
@@ -132,16 +257,46 @@ real fieldComponentAverage(const Field& f, int comp) {
                              std::to_string(f.ncomp()) + " components");
   }
 
+#ifdef MUMAXPLUS_OPTIMIZED
+  if (f.grid().ncells() >= twoPassThreshold)
+    return reduceLargeField<Reduction::Average>(f, comp);
+#endif
   real result;
   int cellsingeo = f.system()->cellsInGeo();
   GpuBuffer<real> d_result(1);
   cudaLaunchReductionKernel(k_average, d_result.get(), f.cu(), comp, cellsingeo);
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), sizeof(real),
+  checkCudaError(gpuCopy(&result, d_result.get(), sizeof(real),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }
 
 std::vector<real> fieldAverage(const Field& f) {
+#ifdef MUMAXPLUS_OPTIMIZED
+  if (f.ncomp() > 1) {
+    // A block group handles one component. Return all means in one host copy.
+    const int active = f.system()->cellsInGeo();
+    const unsigned int ncomp = f.ncomp();
+    const unsigned int blocks = f.grid().ncells() < twoPassThreshold
+                                    ? 1u : partialCount(f.grid().ncells());
+    const unsigned int count = blocks * ncomp;
+    GpuBuffer<real> storage(blocks == 1 ? ncomp : count + ncomp);
+    real* means = storage.get();
+    if (blocks == 1) {
+      cudaLaunchBlocks(ncomp, k_average, means, f.cu(), 0, active);
+    } else {
+      means += count;  // Separate output so no block can overwrite another's input.
+      const CuField view = f.cu();
+      cudaLaunchBlocks(count, k_fieldPartials<Reduction::Average>,
+                       storage.get(), view, 0, view, blocks);
+      cudaLaunchBlocks(ncomp, k_finishReduction<Reduction::Average>,
+                       static_cast<const real*>(storage.get()), blocks, active, means);
+    }
+    std::vector<real> values(ncomp);
+    checkCudaError(gpuCopy(values.data(), means, ncomp * sizeof(real),
+                           cudaMemcpyDeviceToHost, getCudaStream()));
+    return values;
+  }
+#endif
   std::vector<real> result;
   for (int c = 0; c < f.ncomp(); c++)
     result.push_back(fieldComponentAverage(f, c));
@@ -182,12 +337,16 @@ real dotSum(const Field& f, const Field& g) {
         "Can not take the dot sum of the two fields because they are not "
         "defined on the same system.");
 
+#ifdef MUMAXPLUS_OPTIMIZED
+  if (f.grid().ncells() >= twoPassThreshold)
+    return reduceLargeField<Reduction::Dot>(f, 0, &g);
+#endif
   GpuBuffer<real> d_result(1);
   cudaLaunchReductionKernel(k_dotSum, d_result.get(), f.cu(), g.cu());
 
   // copy the result to the host and return
   real result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), sizeof(real),
+  checkCudaError(gpuCopy(&result, d_result.get(), sizeof(real),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }
@@ -231,7 +390,7 @@ bool idxInRegions(GpuBuffer<unsigned int> regions, unsigned int idx) {
 
   // copy the result to the host and return
   bool result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), sizeof(bool),
+  checkCudaError(gpuCopy(&result, d_result.get(), sizeof(bool),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }
@@ -279,7 +438,7 @@ bool isUniformFieldComponent(const Field& f, int comp) {
   cudaLaunchReductionKernel(k_isUniformComponent, d_isUniform.get(), f.cu(), comp);
 
   bool isUniform;
-  checkCudaError(cudaMemcpyAsync(&isUniform, d_isUniform.get(), sizeof(bool),
+  checkCudaError(gpuCopy(&isUniform, d_isUniform.get(), sizeof(bool),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return isUniform;
 }
@@ -341,7 +500,7 @@ bool geometriesOverlap(Grid grid1,
                             grid2, geometry2, overlapGrid);
 
   bool result;
-  checkCudaError(cudaMemcpyAsync(&result, d_result.get(), sizeof(bool),
+  checkCudaError(gpuCopy(&result, d_result.get(), sizeof(bool),
                                  cudaMemcpyDeviceToHost, getCudaStream()));
   return result;
 }

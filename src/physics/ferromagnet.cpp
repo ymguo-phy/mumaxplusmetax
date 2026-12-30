@@ -92,6 +92,9 @@ Ferromagnet::Ferromagnet(MumaxWorld* world,
     : Ferromagnet(std::make_shared<System>(world, grid, geometry, regions), name) {}
 
 Ferromagnet::~Ferromagnet() {
+#ifdef MUMAXPLUS_OPTIMIZED
+  synchronizeGpu();
+#endif
   curandDestroyGenerator(randomGenerator);
 }
 void Ferromagnet::resetNoiseGenerator() {
@@ -105,8 +108,12 @@ void Ferromagnet::resetNoiseGenerator() {
     curandDestroyGenerator(next);
     throw;
   }
-  if (randomGenerator)
+  if (randomGenerator) {
+#ifdef MUMAXPLUS_OPTIMIZED
+    synchronizeGpu();
+#endif
     curandDestroyGenerator(randomGenerator);
+  }
   randomGenerator = next;
 }
 const Variable* Ferromagnet::magnetization() const {

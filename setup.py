@@ -16,6 +16,9 @@ from setuptools.command.install import install
 BACKEND = os.environ.get("MUMAXPLUS_BACKEND", "CUDA").upper()
 if BACKEND not in {"CUDA", "METAX"}:
     raise ValueError("MUMAXPLUS_BACKEND must be CUDA or METAX")
+VARIANT = os.environ.get("MUMAXPLUS_VARIANT", "BASELINE").upper()
+if VARIANT not in {"BASELINE", "V03"}:
+    raise ValueError("MUMAXPLUS_VARIANT must be BASELINE or V03")
 
 
 def build_precisions():
@@ -30,7 +33,7 @@ def build_precisions():
 
 
 PRECISIONS = build_precisions()
-BUILD_BASE = f"build/{BACKEND.lower()}/{'-'.join(PRECISIONS).lower()}"
+BUILD_BASE = f"build/{BACKEND.lower()}/{VARIANT.lower()}/{'-'.join(PRECISIONS).lower()}"
 
 
 class CMakeExtension(Extension):
@@ -68,6 +71,7 @@ class CMakeBuild(build_ext):
             "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=" + extdir,
             "-DPYTHON_EXECUTABLE=" + sys.executable,
             f"-DMUMAXPLUS_BACKEND={BACKEND}",
+            f"-DMUMAXPLUS_VARIANT={VARIANT}",
             f"-DMUMAX_MODULE_NAME={ext.name}",
             f"-DFP_PRECISION={ext.precision}",
         ]

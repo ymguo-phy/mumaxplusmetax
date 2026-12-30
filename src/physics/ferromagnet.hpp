@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mumax_rand.hpp"
+#include "cudastream.hpp"
 
 #include <map>
 #include <memory>
@@ -47,6 +48,9 @@ class Ferromagnet : public Magnet {
 
   int getThermalSeed() const { return thermalSeed; }
   void setThermalSeed(int value) {
+#ifdef MUMAXPLUS_OPTIMIZED
+    synchronizeGpu();
+#endif
     checkRandResult(curandSetPseudoRandomGeneratorSeed(randomGenerator, value));
     thermalSeed = value;
   }

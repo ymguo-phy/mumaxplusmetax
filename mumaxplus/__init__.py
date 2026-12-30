@@ -59,6 +59,7 @@ match _FP_allowed_vals.get(FP_PRECISION.upper()):
         raise RuntimeError(f"Unknown MUMAXPLUS_FP_PRECISION='{FP_PRECISION}'")
 
 GPU_BACKEND = getattr(_cpp, "GPU_BACKEND", "UNKNOWN")
+GPU_VARIANT = getattr(_cpp, "GPU_VARIANT", "BASELINE")
 
 ## Populate the "mumaxplus." namespace
 from .altermagnet import Altermagnet
@@ -89,6 +90,7 @@ FP_PRECISION = {1: "SINGLE", 2: "DOUBLE"}.get(
 
 __all__ = [
     "GPU_BACKEND",
+    "GPU_VARIANT",
     "_cpp",
     "Altermagnet",
     "Antiferromagnet",

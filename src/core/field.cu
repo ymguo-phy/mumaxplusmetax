@@ -72,6 +72,10 @@ std::shared_ptr<const System> Field::system() const {
 }
 
 void Field::updateDevicePointersBuffer() {
+#ifdef MUMAXPLUS_OPTIMIZED
+  if (ncomp_ <= 3)
+    return;
+#endif
   std::vector<real*> bufferPtrsOnHost(ncomp_);
   std::transform(buffers_.begin(), buffers_.end(), bufferPtrsOnHost.begin(),
                  [](auto& buf) { return buf.get(); });
@@ -84,7 +88,14 @@ void Field::allocate() {
   if (empty())
     return;
 
+#ifdef MUMAXPLUS_OPTIMIZED
+  // The fill constructor copies an uninitialized device buffer once per component.
+  buffers_.reserve(ncomp_);
+  for (int c = 0; c < ncomp_; ++c)
+    buffers_.emplace_back(grid().ncells());
+#else
   buffers_ = std::vector<GpuBuffer<real>>(ncomp_, GpuBuffer<real>(grid().ncells()));
+#endif
 
   updateDevicePointersBuffer();
 }
@@ -101,7 +112,7 @@ CuField Field::cu() const {
 void Field::getData(real* buffer) const {
   for (int c = 0; c < ncomp_; c++) {
     real* bufferComponent = buffer + c * grid().ncells();
-    checkCudaError(cudaMemcpyAsync(bufferComponent, buffers_[c].get(),
+    checkCudaError(gpuCopy(bufferComponent, buffers_[c].get(),
                                    grid().ncells() * sizeof(real),
                                    cudaMemcpyDeviceToHost, getCudaStream()));
   }
@@ -118,7 +129,7 @@ std::vector<real> Field::getData() const {
 void Field::setData(const real* buffer) {
   for (int c = 0; c < ncomp_; c++) {
     auto bufferComponent = buffer + c * grid().ncells();
-    checkCudaError(cudaMemcpyAsync(buffers_[c].get(), bufferComponent,
+    checkCudaError(gpuCopy(buffers_[c].get(), bufferComponent,
                                    grid().ncells() * sizeof(real),
                                    cudaMemcpyHostToDevice, getCudaStream()));
   }
