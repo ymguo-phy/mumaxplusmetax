@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux smoke test. Usage: bash test/metax/check.sh [host|probe|compile|full|compare]
+# Linux smoke test. Usage: bash test/metax/check.sh [host|probe|compile|full|compare|compare04]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 stage=${1:-probe}
@@ -9,12 +9,12 @@ precision=${MUMAXPLUS_FP_PRECISION:-SINGLE}
 root=${MUMAXPLUS_BUILD_ROOT:-"$PWD/build/check"}
 jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-4}
 case "$stage" in
-  host|probe|compile|full|compare) ;;
-  *) echo "Expected host, probe, compile, full or compare" >&2; exit 2 ;;
+  host|probe|compile|full|compare|compare04) ;;
+  *) echo "Expected host, probe, compile, full, compare or compare04" >&2; exit 2 ;;
 esac
 case "$variant" in
-  BASELINE|V03) ;;
-  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE or V03" >&2; exit 2 ;;
+  BASELINE|V03|V04) ;;
+  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03 or V04" >&2; exit 2 ;;
 esac
 if [[ "$stage" == host ]]; then
   cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
@@ -38,6 +38,17 @@ case "$backend" in
   *) echo "Expected MUMAXPLUS_BACKEND=METAX or CUDA" >&2; exit 2 ;;
 esac
 
+if [[ "$stage" == compare04 ]]; then
+  for mode in V03 V04; do
+    MUMAXPLUS_VARIANT="$mode" bash test/metax/check.sh full
+  done
+  "${PYTHON:-python3}" test/metax/compare04.py --backend "$backend" --precision "$precision" \
+    --v03 "$root/$backend/V03/$precision/src/bindings" \
+    --v04 "$root/$backend/V04/$precision/src/bindings" \
+    --repeats "${MUMAXPLUS_REPEATS:-11}" --rounds "${MUMAXPLUS_ROUNDS:-2}" \
+    --output "$root/$backend/compare04-$precision.json"
+  exit 0
+fi
 if [[ "$stage" == compare ]]; then
   for mode in BASELINE V03; do
     MUMAXPLUS_VARIANT="$mode" bash test/metax/check.sh full
@@ -102,4 +113,4 @@ if [[ "$stage" == compile ]]; then
   exit 0
 fi
 "$py" -m pytest -qs test/metax/test_physics.py test/metax/reduction_test.py test/metax/test_v03.py \
-  test/test_gamma.py test/test_strayfield.py
+  test/test_gamma.py test/test_strayfield.py test/metax/test_fft04.py test/metax/test_rk04.py

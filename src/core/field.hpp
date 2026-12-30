@@ -112,6 +112,12 @@ struct CuField {
   }
 
  public:
+#ifdef MUMAXPLUS_V04
+  // Non-owning view of three consecutive real planes for batched FFTs.
+  CuField(CuSystem sys, real* xyz, size_t stride)
+      : system(sys), ncomp(3), ptrs(nullptr),
+        direct{xyz, xyz + stride, xyz + 2 * stride} {}
+#endif
   explicit CuField(const Field* f)
       : system(f->system()->cu()), ncomp(f->ncomp()), ptrs(f->bufferPtrs_.get()) {
 #ifdef MUMAXPLUS_OPTIMIZED

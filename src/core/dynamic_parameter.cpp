@@ -1,6 +1,10 @@
 #include "dynamic_parameter.hpp"
 
 #include "fieldops.hpp"
+#ifdef MUMAXPLUS_V04
+#include "timesolver.hpp"
+#include "world.hpp"
+#endif
 
 template <typename T>
 DynamicParameter<T>::DynamicParameter(const DynamicParameter<T>& other)
@@ -41,6 +45,10 @@ DynamicParameter<T>& DynamicParameter<T>::operator=(
 
 template <typename T>
 void DynamicParameter<T>::evalTimeDependentTerms(real t, Field& p) const {
+#ifdef MUMAXPLUS_V04
+  if (!time_dep_terms.empty())
+    ++p.world()->timesolver().parameterEvaluations_;
+#endif
   p.makeZero();
 
   for (auto& term : time_dep_terms) {

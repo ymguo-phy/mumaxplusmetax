@@ -54,7 +54,12 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
   void releaseResources() noexcept;
   StrayFieldKernel kernel_;
   int3 fftSize;
-  std::vector<complex*> kfft, mfft, hfft;
+  std::vector<complex*> kfft;
+#ifdef MUMAXPLUS_V04
+  complex* spectrum_ = nullptr;  // three consecutive planes, shared by M and H
+#else
+  std::vector<complex*> mfft, hfft;
+#endif
   cufftHandle forwardPlan{};
   cufftHandle backwardPlan{};
   bool forwardReady = false;

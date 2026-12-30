@@ -1,6 +1,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <stdexcept>
 #include <utility>
 
 #include "cudaerror.hpp"
@@ -21,7 +22,12 @@ GpuMemoryPool::~GpuMemoryPool() {
 void* GpuMemoryPool::allocate(size_t size) {
   void* ptr;
   if (pool_[size].size() == 0) {
-    checkCudaError(cudaMalloc(reinterpret_cast<void**>(&ptr), size));
+    const auto status = cudaMalloc(&ptr, size);
+    checkCudaError(status);
+    // With GPU_ABORT=OFF the checker only logs. Never register a failed
+    // allocation or pass it to a kernel as a multi-plane view.
+    if (status != cudaSuccess)
+      throw std::runtime_error(cudaGetErrorString(status));
   } else {
     ptr = pool_[size].back();
     pool_[size].pop_back();
@@ -38,7 +44,8 @@ void GpuMemoryPool::free(void** ptr) {
 
 void GpuMemoryPool::recycle(void** ptr) {
   auto inUseIt = inUse_.find(*ptr);
-  int size = inUseIt->second;
+  // A batched three-plane FFT allocation can exceed INT_MAX bytes.
+  const size_t size = inUseIt->second;
   inUse_.erase(inUseIt);
   pool_[size].push_back(*ptr);
   *ptr = nullptr;
@@ -59,7 +66,7 @@ void GpuMemoryPool::printInfo() const {
   for (const auto& p : pool_)
     memoryUse[p.first].second = p.second.size();
 
-  int totalMemUsed = 0;
+  size_t totalMemUsed = 0;
   for (auto b : memoryUse) {
     totalMemUsed += b.first * (b.second.first + b.second.second);
   }

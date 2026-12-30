@@ -28,6 +28,13 @@ void RungeKuttaStepper::step() {
     solver_->setTime(solver_->time() + solver_->timestep());
     return;
   }
+#ifdef MUMAXPLUS_V04
+  const auto initialEvaluations = solver_->parameterEvaluations_;
+  const auto canReuseEndpoint = [&]() {
+    return solver_->getRungeKuttaMethod() == RKmethod::DORMAND_PRINCE &&
+           solver_->parameterEvaluations_ == initialEvaluations;
+  };
+#endif
   // construct a Runge Kutta stage executor for every equation
   std::vector<RungeKuttaStepper::RungeKuttaStageExecutor> equations;
   for (auto eq : solver_->equations())
@@ -44,14 +51,26 @@ void RungeKuttaStepper::step() {
       solver_->setTime(t0 + dt * butcher_.nodes[stage]);
       for (auto& eq : equations)
         eq.setStageX(stage);
+#ifdef MUMAXPLUS_V04
+      // Dormand-Prince's last row is the accepted fifth-order state. Its
+      // derivative only enters the embedded error, never the fixed-step state.
+      if (stage == nStages() - 1 && !solver_->hasAdaptiveTimeStep() &&
+          canReuseEndpoint())
+        break;
+#endif
       for (auto& eq : equations)
         eq.setStageK(stage);
     }
 
     // make the actual step
     solver_->setTime(t0 + dt);
-    for (auto& eq : equations)
-      eq.setFinalX();
+#ifdef MUMAXPLUS_V04
+    if (!canReuseEndpoint())
+#endif
+    {
+      for (auto& eq : equations)
+        eq.setFinalX();
+    }
 
     // nothing more to do if time step is fixed
     if (!solver_->hasAdaptiveTimeStep())
@@ -111,8 +130,13 @@ void RungeKuttaStepper::RungeKuttaStageExecutor::setStageX(int stage) {
 
   Field xstage = x0;
   auto dt = stepper.solver_->timestep();
-  for (int i = 0; i < stage; i++)
+  for (int i = 0; i < stage; i++) {
+#ifdef MUMAXPLUS_V04
+    if (butcher.rkMatrix[stage][i] == 0)
+      continue;
+#endif
     addTo(xstage, dt * butcher.rkMatrix[stage][i], k[i]);
+  }
 
   // If x is a normalized variable, then xstage will be normalized during the
   // assignment. For this reason, we use a temporary xstage field instead of
@@ -124,8 +148,13 @@ void RungeKuttaStepper::RungeKuttaStageExecutor::setFinalX() {
   Field xstage = x0;
   auto dt = stepper.solver_->timestep();
 
-  for (int i = 0; i < stepper.nStages(); i++)
+  for (int i = 0; i < stepper.nStages(); i++) {
+#ifdef MUMAXPLUS_V04
+    if (butcher.weights1[i] == 0)
+      continue;
+#endif
     addTo(xstage, dt * butcher.weights1[i], k[i]);
+  }
 
   // If x is a normalized variable, then xstage will be normalized during the
   // assignment. For this reason, we use a temporary xstage field instead of
@@ -144,8 +173,13 @@ real RungeKuttaStepper::RungeKuttaStageExecutor::getError() const {
 
   auto dt = stepper.solver_->timestep();
 
-  for (int i = 0; i < stepper.nStages(); i++)
+  for (int i = 0; i < stepper.nStages(); i++) {
+#ifdef MUMAXPLUS_V04
+    if (butcher.weights1[i] == butcher.weights2[i])
+      continue;
+#endif
     addTo(err, dt * (butcher.weights1[i] - butcher.weights2[i]), k[i]);
+  }
 
   return maxVecNorm(err);
 }

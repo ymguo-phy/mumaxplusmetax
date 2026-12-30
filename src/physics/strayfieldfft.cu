@@ -1,5 +1,6 @@
 #include "mumax_fft.hpp"
 
+#include <array>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -10,6 +11,7 @@
 #include "field.hpp"
 #include "fieldops.hpp"
 #include "fullmag.hpp"
+#include "gpubuffer.hpp"
 #include "grid.hpp"
 #include "magnet.hpp"
 #include "parameter.hpp"
@@ -122,15 +124,17 @@ __global__ void k_apply_kernel_3d(complex* hx,
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= n)
     return;
+  // Read before writing: the output aliases the input in V04.
+  const complex x = mx[i], y = my[i], z = mz[i];
   hx[i] =
       prod(preFactor,
-           (sum(sum(prod(kxx[i], mx[i]), prod(kxy[i], my[i])), prod(kxz[i], mz[i]))));
+           (sum(sum(prod(kxx[i], x), prod(kxy[i], y)), prod(kxz[i], z))));
   hy[i] =
       prod(preFactor,
-           (sum(sum(prod(kxy[i], mx[i]), prod(kyy[i], my[i])), prod(kyz[i], mz[i]))));
+           (sum(sum(prod(kxy[i], x), prod(kyy[i], y)), prod(kyz[i], z))));
   hz[i] =
       prod(preFactor,
-           (sum(sum(prod(kxz[i], mx[i]), prod(kyz[i], my[i])), prod(kzz[i], mz[i]))));
+           (sum(sum(prod(kxz[i], x), prod(kyz[i], y)), prod(kzz[i], z))));
 }
 
 __global__ void k_apply_kernel_2d(complex* hx,
@@ -148,9 +152,24 @@ __global__ void k_apply_kernel_2d(complex* hx,
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= n)
     return;
-  hx[i] = prod(preFactor, (sum(prod(kxx[i], mx[i]), prod(kxy[i], my[i]))));
-  hy[i] = prod(preFactor, (sum(prod(kxy[i], mx[i]), prod(kyy[i], my[i]))));
-  hz[i] = prod(preFactor, prod(kzz[i], mz[i]));
+  // Read before writing: the output aliases the input in V04.
+  const complex x = mx[i], y = my[i], z = mz[i];
+  hx[i] = prod(preFactor, (sum(prod(kxx[i], x), prod(kxy[i], y))));
+  hy[i] = prod(preFactor, (sum(prod(kxy[i], x), prod(kyy[i], y))));
+  hz[i] = prod(preFactor, prod(kzz[i], z));
+}
+
+static bool coplanar(Grid grid) {
+  return grid.size().z == 1 && grid.origin().z == 0;
+}
+
+static complex* allocateSpectrum(size_t count) {
+  void* ptr = nullptr;
+  auto status = cudaMalloc(&ptr, count * sizeof(complex));
+  if (status != cudaSuccess)
+    throw std::runtime_error(std::string("FFT allocation failed: ") +
+                             cudaGetErrorString(status));
+  return static_cast<complex*>(ptr);
 }
 
 StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
@@ -165,33 +184,54 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
               order,
               eps,
               switchingradius),
+#ifdef MUMAXPLUS_V04
+      kfft(coplanar(kernel_.grid()) ? 4 : 6) {
+#else
       kfft(6),
       mfft(3),
       hfft(3) {
+#endif
   int3 size = kernel_.grid().size();
   fftSize = {size.x / 2 + 1, size.y, size.z};
   int ncells = fftSize.x * fftSize.y * fftSize.z;
 
   try {
-    for (auto buffers : {&kfft, &mfft, &hfft}) {
-      for (auto& p : *buffers) {
-        void* ptr = nullptr;
-        auto status = cudaMalloc(&ptr, ncells * sizeof(complex));
-        if (status != cudaSuccess)
-          throw std::runtime_error(std::string("FFT allocation failed: ") +
-                                   cudaGetErrorString(status));
-        p = static_cast<complex*>(ptr);
-      }
-    }
+    for (auto& p : kfft)
+      p = allocateSpectrum(ncells);
+#ifdef MUMAXPLUS_V04
+    spectrum_ = allocateSpectrum(size_t(3) * ncells);
+#else
+    for (auto buffers : {&mfft, &hfft})
+      for (auto& p : *buffers)
+        p = allocateSpectrum(ncells);
+#endif
+    // The real-space tensor has independent planes, even in V04.
     checkCufftResult(cufftPlan3d(&forwardPlan, size.z, size.y, size.x, FFT));
     forwardReady = true;
-    checkCufftResult(cufftPlan3d(&backwardPlan, size.z, size.y, size.x, IFFT));
-    backwardReady = true;
     checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
-    checkCufftResult(cufftSetStream(backwardPlan, getCudaStream()));
-    for (int comp = 0; comp < 6; comp++)
+    for (size_t comp = 0; comp < kfft.size(); ++comp)
       checkCufftResult(
           fftExec(forwardPlan, kernel_.field().device_ptr(comp), kfft.at(comp)));
+#ifdef MUMAXPLUS_V04
+    // Retire the one-off plan before allocating the persistent batch plans.
+    synchronizeGpu();
+    const auto destroyStatus = cufftDestroy(forwardPlan);
+    forwardReady = false;
+    checkCufftResult(destroyStatus);
+    int dims[] = {size.z, size.y, size.x};
+    int packed[] = {size.z, size.y, fftSize.x};
+    const int cells = kernel_.grid().ncells();
+    checkCufftResult(cufftPlanMany(&forwardPlan, 3, dims, dims, 1, cells,
+                                  packed, 1, ncells, FFT, 3));
+    forwardReady = true;
+    checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
+    checkCufftResult(cufftPlanMany(&backwardPlan, 3, dims, packed, 1, ncells,
+                                  dims, 1, cells, IFFT, 3));
+#else
+    checkCufftResult(cufftPlan3d(&backwardPlan, size.z, size.y, size.x, IFFT));
+#endif
+    backwardReady = true;
+    checkCufftResult(cufftSetStream(backwardPlan, getCudaStream()));
   } catch (...) {
     releaseResources();
     throw;
@@ -210,36 +250,53 @@ void StrayFieldFFTExecutor::releaseResources() noexcept {
     cufftDestroy(backwardPlan);
   if (forwardReady)
     cufftDestroy(forwardPlan);
-  for (auto buffers : {&kfft, &mfft, &hfft})
+  for (auto p : kfft)
+    if (p)
+      cudaFree(p);
+#ifdef MUMAXPLUS_V04
+  if (spectrum_)
+    cudaFree(spectrum_);
+#else
+  for (auto buffers : {&mfft, &hfft})
     for (auto p : *buffers)
       if (p)
         cudaFree(p);
+#endif
 }
 
 Field StrayFieldFFTExecutor::exec() const {
-  // pad m, and multiply with msat
-  std::shared_ptr<System> kernelSystem =
-      std::make_shared<System>(magnet_->world(), kernel_.grid());
-  std::unique_ptr<Field> mpad(new Field(kernelSystem, 3));
-
+  const int ncells = fftSize.x * fftSize.y * fftSize.z;
+  const int cells = kernel_.grid().ncells();
+#ifdef MUMAXPLUS_V04
+  // Borrow contiguous temporary storage from the same-stream memory pool.
+  GpuBuffer<real> storage(size_t(3) * cells);
+  CuField padded(kernel_.kernelSystem()->cu(), storage.get(), cells);
+  const std::array<complex*, 3> mfft{
+      spectrum_, spectrum_ + ncells, spectrum_ + size_t(2) * ncells};
+  const auto& hfft = mfft;
+#else
+  auto kernelSystem = std::make_shared<System>(magnet_->world(), kernel_.grid());
+  Field mpad(kernelSystem, 3);
+  auto padded = mpad.cu();
+#endif
   if (const Ferromagnet* mag = magnet_->asFM()) {
     auto m = mag->magnetization()->field().cu();
     auto ms = mag->msat.cu();
-    cudaLaunch(mpad->grid().ncells(), k_pad, mpad->cu(), m, ms);
+    cudaLaunch(cells, k_pad, padded, m, ms);
   } else {
     auto hostmag = evalHMFullMag(magnet_->asHost());
     auto ms = Parameter(magnet_->system(), 1.0);
-    cudaLaunch(mpad->grid().ncells(), k_pad, mpad->cu(), hostmag.cu(), ms.cu());
+    cudaLaunch(cells, k_pad, padded, hostmag.cu(), ms.cu());
   }
 
-  // Forward fourier transforms
+#ifdef MUMAXPLUS_V04
+  checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+#else
   for (int comp = 0; comp < 3; comp++)
-    checkCufftResult(fftExec(forwardPlan, mpad->device_ptr(comp), mfft.at(comp)));
-
-  // apply kernel on m_fft
-  int ncells = fftSize.x * fftSize.y * fftSize.z;
-  complex preFactor{-MU0 / kernel_.grid().ncells(), 0};
-  if (kernel_.grid().size().z == 1 && kernel_.grid().origin().z == 0) {
+    checkCufftResult(fftExec(forwardPlan, mpad.device_ptr(comp), mfft.at(comp)));
+#endif
+  complex preFactor{-MU0 / cells, 0};
+  if (coplanar(kernel_.grid())) {
     // if the h field and m field are two dimensional AND are in the same plane
     // (kernel grid origin at z=0) then the kernel matrix has only 4 relevant
     // components and a more efficient cuda kernel can be used:
@@ -252,12 +309,15 @@ Field StrayFieldFFTExecutor::exec() const {
                kfft.at(3), kfft.at(4), kfft.at(5), preFactor, ncells);
   }
 
-  // backward fourier transfrom
+#ifdef MUMAXPLUS_V04
+  checkCufftResult(ifftExec(backwardPlan, spectrum_, storage.get()));
+#else
   for (int comp = 0; comp < 3; comp++)
-    checkCufftResult(ifftExec(backwardPlan, hfft.at(comp), mpad->device_ptr(comp)));
+    checkCufftResult(ifftExec(backwardPlan, hfft.at(comp), mpad.device_ptr(comp)));
+#endif
 
   // unpad
   Field h(system_, 3);
-  cudaLaunch(h.grid().ncells(), k_unpad, h.cu(), mpad->cu());
+  cudaLaunch(h.grid().ncells(), k_unpad, h.cu(), padded);
   return h;
 }

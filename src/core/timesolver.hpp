@@ -77,6 +77,14 @@ class TimeSolver {
  private:
   //------------- SOLVER SETTINGS ----------------------------------------------
 
+#ifdef MUMAXPLUS_V04
+  // Reading a dynamic parameter can run a stateful Python callback. Track its
+  // evaluations per solver to preserve the original stage count in that case.
+  template <typename> friend class DynamicParameter;
+  friend class RungeKuttaStepper;
+  unsigned long long parameterEvaluations_ = 0;
+#endif
+
   real headroom_ = 0.8;
   real lowerBound_ = 0.5;
   real maxError_ = 1e-5;

@@ -29,6 +29,7 @@ constexpr auto CUFFT_D2Z = MCFFT_D2Z;
 constexpr auto CUFFT_Z2D = MCFFT_Z2D;
 
 #define cufftPlan3d mcfftPlan3d
+#define cufftPlanMany mcfftPlanMany
 #define cufftSetStream mcfftSetStream
 #define cufftDestroy mcfftDestroy
 #define cufftExecR2C mcfftExecR2C

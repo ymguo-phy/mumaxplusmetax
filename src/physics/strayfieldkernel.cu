@@ -1,4 +1,6 @@
+#include <climits>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "cudalaunch.hpp"
@@ -154,22 +156,21 @@ const Field& StrayFieldKernel::field() const {
 }
 
 Grid StrayFieldKernel::kernelGrid(Grid dst, Grid src) {
-  int3 size = src.size() + dst.size() - int3{1, 1, 1};
-  int3 origin = dst.origin() - (src.origin() + src.size() - int3{1, 1, 1});
-
-  // add padding to get even dimensions if size is larger than 5
-  // this will make the fft on this grid much more efficient
-  int3 padding{0, 0, 0};
-  if (size.x > 5 && size.x % 2 == 1)
-    padding.x = 1;
-  if (size.y > 5 && size.y % 2 == 1)
-    padding.y = 1;
-  if (size.z > 5 && size.z % 2 == 1)
-    padding.z = 1;
-
-  size += padding;
-  origin -= padding;  // pad in front, this makes it easier to unpad after the
-                      // convolution
-
+  // Both Grid indices and the PlanMany distance are signed ints. Check
+  // each factor before multiplication, including the FFT padding.
+  int cells = 1;
+  auto extent = [&cells](int a, int b) {
+    long long n = static_cast<long long>(a) + b - 1;
+    if (n > 5 && n % 2 == 1)
+      ++n;
+    if (n <= 0 || n > INT_MAX / cells)
+      throw std::overflow_error("Stray-field grid exceeds the FFT index range");
+    cells *= static_cast<int>(n);
+    return static_cast<int>(n);
+  };
+  int3 size{extent(src.size().x, dst.size().x), extent(src.size().y, dst.size().y),
+            extent(src.size().z, dst.size().z)};
+  // Pad at the front so the last cell stays aligned with the destination.
+  int3 origin = dst.origin() - src.origin() - (size - dst.size());
   return Grid(size, origin);
 }

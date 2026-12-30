@@ -2,6 +2,34 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.4 积分器和 FFT
+
+V0.4 使用分支 `metax-v0.4`，以 `MUMAXPLUS_VARIANT=V04` 启用。保留的 V0.3 分支和标签 `metax-v0.3-frozen` 均指向 `85dadb6`。同一份 V0.4 源码也可选择 `V03` 或 `BASELINE`，默认仍为 `BASELINE`。下文的实例运行步骤列出了依赖。
+
+```bash
+export MACA_PATH=/opt/maca
+export MUMAXPLUS_BACKEND=METAX
+export MUMAXPLUS_VARIANT=V04
+bash test/metax/check.sh compile   # 仅编译、链接、导入和主机检查
+bash test/metax/check.sh probe     # 从这一步起需要可用的沐曦设备
+bash test/metax/check.sh compare04
+MUMAXPLUS_FP_PRECISION=DOUBLE bash test/metax/check.sh compare04
+```
+
+`compare04` 会在独立目录构建 V03 和 V04，分别运行完整检查，再用独立进程加载两个扩展。单独测 V04 用 `bash test/metax/check.sh full`。在 NVIDIA 环境把后端改为 `CUDA`。如需精确复用先前封存的 V0.3 二进制，可把预先编译的两个扩展所在目录传给脚本。请使用相同 Python ABI、后端和精度。
+
+```bash
+python3 test/metax/compare04.py --backend METAX --precision SINGLE \
+  --v03 build/check/METAX/V03/SINGLE/src/bindings \
+  --v04 build/check/METAX/V04/SINGLE/src/bindings \
+  --rounds 4 --repeats 21 --output build/check/METAX/compare04-SINGLE.json
+```
+
+- 固定步长的 Dormand–Prince 在第七阶段已得到五阶解。普通步进只计算六次导数。自适应仍计算第七次导数估计误差，拒步时回滚。本步求值过动态参数时保留完整的七次调用和最终赋值。不同步之间不缓存导数。热噪声仍按原方式采样。各 RK 方法跳过系数为零的累加。
+- 单次退磁场评估用一次三分量正变换和一次三分量逆变换。频域乘法先读取三个分量，再就地写回。实空间核仍提供全部六个分量。只有核网格厚度为 1 且 z 原点为 0 时，频域核才省略 xz 和 yz。非共面单层和三维仍使用六项。创建执行器时单独完成核的预变换。
+- 默认运行 2 轮，每轮对调两个版本的运行顺序。每轮每个版本先预热 2 次，再同步计时 11 次，合并各轮样本取中位数。用 `MUMAXPLUS_ROUNDS`、`MUMAXPLUS_REPEATS` 调整轮数和每轮样本数。固定步长每个样本推进 4 步，自适应每个样本推进 4 ps。FFT 计时包含填充、正逆变换、频域乘法和裁剪，排除建计划和主机回读。程序逐格比较磁化及杂散场，并核对阻尼进动解析解。
+- `compare04-<精度>.json` 包含逐次计时、最大绝对误差和 V03 耗时除以 V04 耗时。小于 1 表示变慢。`owned_spectra_bytes` 按实际核网格和精度计算执行器持有的复数频谱，平面从 12 份降至 7 份，其他情况从 12 份降至 9 份。可用运行时共享库时，`device_free_delta_bytes` 记录创建额外杂散场前与计时结束后整卡可用显存之差，包含库工作区、内存池和其他进程的影响，不能当成进程峰值。
+
 ## V0.3 与原版并排对比
 
 本地 Git 标签 `metax-v0.1` 和分支 `metax` 保留了原始移植提交 `ae86f09`。优化分支为 `metax-v0.3`。在优化分支用 `MUMAXPLUS_VARIANT=BASELINE` 选择原有算法和同步方式，用 `MUMAXPLUS_VARIANT=V03` 选择优化路径。默认是 `BASELINE`。两者共享 `mumaxplus` Python 接口和扩展名，请分开加载。
@@ -32,7 +60,7 @@ MUMAXPLUS_BACKEND=METAX MUMAXPLUS_FP_PRECISION=DOUBLE bash test/metax/check.sh c
 ```bash
 # 在解压后的项目根目录执行。按实例实际目录设置 MACA_PATH。
 export MACA_PATH=/opt/maca
-export MUMAXPLUS_VARIANT=V03
+export MUMAXPLUS_VARIANT=V04
 bash test/metax/check.sh probe
 ```
 
@@ -67,8 +95,8 @@ MUMAXPLUS_BACKEND=CUDA bash test/metax/check.sh full  # NVIDIA 对照环境
 export MACA_PATH=/opt/maca
 export LD_LIBRARY_PATH="$MACA_PATH/lib:$MACA_PATH/lib64:$MACA_PATH/mxgpu_llvm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export MUMAXPLUS_FP_PRECISION=SINGLE
-export PYTHONPATH="$PWD/build/check/METAX/V03/SINGLE/src/bindings:$PWD"
-python3 -P -c 'import mumaxplus as m; assert (m.GPU_BACKEND, m.GPU_VARIANT) == ("METAX", "V03"); print(m.GPU_BACKEND, m.GPU_VARIANT, m.FP_PRECISION)'
+export PYTHONPATH="$PWD/build/check/METAX/V04/SINGLE/src/bindings:$PWD"
+python3 -P -c 'import mumaxplus as m; assert (m.GPU_BACKEND, m.GPU_VARIANT) == ("METAX", "V04"); print(m.GPU_BACKEND, m.GPU_VARIANT, m.FP_PRECISION)'
 python3 -P test/metax/test_physics.py
 ```
 
@@ -77,6 +105,6 @@ python3 -P test/metax/test_physics.py
 - `cmake/MetaX.cmake` 选择 mxcc，配置 MACA 源文件和跨编译单元的设备链接。
 - `src/cudautil/mumax_{runtime,fft,rand}.hpp` 适配 MXMACA 运行时、mcFFT 和 mcRAND。
 - `src/physics/spinops.hpp` 是主机测试与实际内核共同使用的计算函数。
-- 普通 CMake 构建选择 `-DMUMAXPLUS_BACKEND=METAX -DMUMAXPLUS_VARIANT=V03`。通过 setuptools 构建时设置环境变量 `MUMAXPLUS_BACKEND=METAX`、`MUMAXPLUS_VARIANT=V03` 和 `MUMAXPLUS_FP_PRECISION=SINGLE`。建议为不同版本使用独立虚拟环境，避免安装同名扩展时覆盖原版。
+- 普通 CMake 构建选择 `-DMUMAXPLUS_BACKEND=METAX -DMUMAXPLUS_VARIANT=V04`。通过 setuptools 构建时设置环境变量 `MUMAXPLUS_BACKEND=METAX`、`MUMAXPLUS_VARIANT=V04` 和 `MUMAXPLUS_FP_PRECISION=SINGLE`。建议为不同版本使用独立虚拟环境，避免安装同名扩展时覆盖原版。
 
 参考 [mxcc 编译器指南](https://developer.metax-tech.com/api/client/document/preview/554/C500_mxccCompilerGuide_CN.html)、[MXMACA 运行时 API](https://developer.metax-tech.com/api/client/document/preview/885/index.html) 和 [mcRAND API](https://developer.metax-tech.com/api/client/document/preview/361/mcRAND_API_Reference_CN.html)。
