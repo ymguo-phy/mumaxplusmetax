@@ -20,6 +20,7 @@ add_library(core STATIC
     parameter.hpp
     reduce.cu
     reduce.hpp
+    rkfusion.hpp
     rungekutta.cpp
     rungekutta.hpp
     scalarquantity.cpp 

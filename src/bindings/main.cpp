@@ -4,7 +4,9 @@
 PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
   m.attr("FP_PRECISION") = FP_PRECISION;
   m.def("synchronize", &synchronizeGpu, "Wait for the MuMax+ stream.");
-#ifdef MUMAXPLUS_V04
+#ifdef MUMAXPLUS_V05
+  m.attr("GPU_VARIANT") = "V05";
+#elif defined(MUMAXPLUS_V04)
   m.attr("GPU_VARIANT") = "V04";
 #elif defined(MUMAXPLUS_OPTIMIZED)
   m.attr("GPU_VARIANT") = "V03";

@@ -7,6 +7,9 @@
 #include "field.hpp"
 #include "gpubuffer.hpp"
 #include "reduce.hpp"
+#ifdef MUMAXPLUS_V05
+#include "rkfusion.hpp"
+#endif
 
 #ifdef MUMAXPLUS_OPTIMIZED
 namespace {
@@ -119,6 +122,45 @@ real reduceLargeField(const Field& field, int comp = 0, const Field* other = nul
 }
 
 }  // namespace
+#endif
+
+#ifdef MUMAXPLUS_V05
+// Accumulate the embedded error directly in registers and reduce the norm.
+// No zero fill, intermediate error field, or extra read of that field.
+__global__ void k_rkErrorPartials(real* partials, CuSystem system, RKTerms terms,
+                                  unsigned int blocks) {
+  __shared__ real scratch[BLOCKDIM];
+  const unsigned int n = system.grid.ncells();
+  real maximum = 0;
+  for (unsigned int i = blockIdx.x * blockDim.x + threadIdx.x; i < n;
+       i += blockDim.x * blocks) {
+    if (!system.inGeometry(i))
+      continue;
+    const real3 v = terms.accumulate(i, real3{0, 0, 0});
+    const real value = blocks == 1 ? norm(v) : dot(v, v);
+    if (value > maximum)
+      maximum = value;
+  }
+  // Out-of-grid and masked lanes must participate in all barriers.
+  const real partial = reduceBlock<Reduction::MaxNorm>(maximum, scratch);
+  if (threadIdx.x == 0)
+    partials[blockIdx.x] = partial;
+}
+
+real maxRKError(CuSystem system, const RKTerms& terms) {
+  const int n = system.grid.ncells();
+  const unsigned int blocks = n < twoPassThreshold ? 1 : partialCount(n);
+  GpuBuffer<real> partials(blocks);
+  cudaLaunchBlocks(blocks, k_rkErrorPartials, partials.get(), system, terms, blocks);
+  if (blocks > 1)
+    cudaLaunchReductionKernel(k_finishReduction<Reduction::MaxNorm>,
+                              static_cast<const real*>(partials.get()), blocks,
+                              1, partials.get());
+  real result;
+  checkCudaError(gpuCopy(&result, partials.get(), sizeof(real),
+                         cudaMemcpyDeviceToHost, getCudaStream()));
+  return result;
+}
 #endif
 
 __global__ void k_maxAbsValue(real* result, CuField f) {

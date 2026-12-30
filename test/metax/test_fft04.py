@@ -78,7 +78,7 @@ def test_out_of_plane_impulse_at_edge(dz):
             assert np.max(np.abs(component)) > 1e-6
 
 
-@pytest.mark.skipif(mx.GPU_VARIANT != "V04", reason="Requires the FFT grid overflow guard")
+@pytest.mark.skipif(mx.GPU_VARIANT not in ("V04", "V05"), reason="Requires the FFT grid overflow guard")
 def test_padded_grid_limit():
     # Both grids fit in int individually. 46340 * 46341 also fits, but
     # rounding the second axis to 46342 must fail before allocating the kernel.

@@ -6,6 +6,39 @@
 #include "fieldops.hpp"
 #include "reduce.hpp"
 
+#ifdef MUMAXPLUS_V05
+#include "rkfusion.hpp"
+
+// One thread assembles a complete stage, optionally normalizes it, then
+// writes once into the variable. x0 is a separate snapshot for retries.
+__global__ void k_updateRKStage(CuField dst, CuField initial, RKTerms terms,
+                                bool normalize) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (!dst.cellInGrid(idx))
+    return;
+  if (!dst.cellInGeometry(idx)) {
+    dst.setVectorInCell(idx, real3{0, 0, 0});
+    return;
+  }
+
+  real3 v = terms.accumulate(idx, initial.vectorAt(idx));
+  if (normalize) {
+    // Match k_normalize, including its handling of a zero-length vector.
+    real norm2 = 0;
+    norm2 += v.x * v.x;
+    norm2 += v.y * v.y;
+    norm2 += v.z * v.z;
+    const real invnorm = rsqrt(norm2);
+    v = invnorm * v;
+  }
+  dst.setVectorInCell(idx, v);
+}
+
+void updateRKStage(CuField dst, CuField initial, const RKTerms& terms, bool normalize) {
+  cudaLaunch(dst.system.grid.ncells(), k_updateRKStage, dst, initial, terms, normalize);
+}
+#endif
+
 __global__ void k_addFields(CuField y,
                             real a1,
                             const CuField x1,

@@ -17,8 +17,8 @@ BACKEND = os.environ.get("MUMAXPLUS_BACKEND", "CUDA").upper()
 if BACKEND not in {"CUDA", "METAX"}:
     raise ValueError("MUMAXPLUS_BACKEND must be CUDA or METAX")
 VARIANT = os.environ.get("MUMAXPLUS_VARIANT", "BASELINE").upper()
-if VARIANT not in {"BASELINE", "V03", "V04"}:
-    raise ValueError("MUMAXPLUS_VARIANT must be BASELINE, V03 or V04")
+if VARIANT not in {"BASELINE", "V03", "V04", "V05"}:
+    raise ValueError("MUMAXPLUS_VARIANT must be BASELINE, V03, V04 or V05")
 
 
 def build_precisions():

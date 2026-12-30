@@ -2,6 +2,46 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.5 积分器内核融合
+
+在 `metax-v0.5` 分支上设置 `MUMAXPLUS_VARIANT=V05` 启用融合路径。原 V0.4 保留在分支 `metax-v0.4` 和标签 `metax-v0.4-frozen`，提交为 `552799f`。可在当前源码中选择 `BASELINE`、`V03`、`V04` 或 `V05`。未设置时仍为 `BASELINE`。
+
+准备好下文的 Linux 依赖后，在源码根目录运行。只有 SDK 时可以执行 `compile`，请在有匹配驱动和设备的实例上执行 `probe`、`full` 和 `compare05`。
+
+```bash
+export MACA_PATH=/opt/maca
+export MUMAXPLUS_BACKEND=METAX
+export MUMAXPLUS_VARIANT=V05
+bash test/metax/check.sh compile
+bash test/metax/check.sh probe
+export MUMAXPLUS_ROUNDS=4 MUMAXPLUS_REPEATS=21
+bash test/metax/check.sh compare05
+MUMAXPLUS_FP_PRECISION=DOUBLE bash test/metax/check.sh compare05
+```
+
+`compare05` 分目录构建 V04 和 V05，先运行两版的 `full` 检查，再用独立进程交替加载和计时。结果保存在 `build/check/<后端>/compare05-<精度>.json`。要单测 V05 可执行 `bash test/metax/check.sh full`。在 NVIDIA 机器上将后端改为 `CUDA`。
+
+已有封存扩展时，可直接指定两个版本的二进制目录。运行前确保 Python ABI、运行时库、后端和精度匹配。
+
+```bash
+python3 test/metax/compare05.py --backend METAX --precision SINGLE \
+  --v04 build/check/METAX/V04/SINGLE/src/bindings \
+  --v05 build/check/METAX/V05/SINGLE/src/bindings \
+  --rounds 4 --repeats 21 --output build/check/METAX/compare05-SINGLE.json
+```
+
+### 融合范围
+
+- `src/core/rungekutta.cpp` 按原顺序打包非零系数和三分量导数的设备指针。内置的五种 Runge–Kutta 方法最多有七个阶段。普通三分量变量和归一化变量共用更新内核。自定义派生变量、其他分量数及超出容量的系数行保留原赋值路径。
+- `src/core/fieldops.cu` 从步初快照读取初值，在寄存器中累加各项。仅磁化等归一化变量执行原有的平方和与倒平方根运算。每个阶段只写回一次，掩膜外置零。位移和速度保留原有尺度。导数求值、热噪声采样、动态回调和拒步回滚沿用 V0.4。
+- `src/core/reduce.cu` 直接用两组嵌入权重之差累加误差向量，并在同一内核求最大范数的块内结果。网格不足 4096 格时单块完成，大网格复用原来的第二次归约。无需分配完整的三分量误差场。
+
+### 对比方法
+
+计时覆盖 128×64 和 512×256 网格开关退磁的 Dormand–Prince 固定步长、65×65 自适应阻尼进动，以及 129×65 的 Cash–Karp 步进。固定步长每个样本推进 4 步，自适应推进 4 ps。每轮每版先预热两次，再同步计时，回读和逐格比较置于计时区间外。每轮交换两版顺序，默认 2 轮、每轮 11 次。上述命令采用 4 轮、每轮 21 次。
+
+JSON 中的 `speedup` 是合并各轮后 V04 中位耗时除以 V05 中位耗时，低于 1 表示变慢。`faster_pairs` 统计 V05 中位耗时更低的轮数。程序逐格比较所有计时终点并核对自适应进动解析解。额外回归覆盖几何掩膜、冻结点、末尾网格触发拒步、磁化和弹性变量共同推进。
+
 ## V0.4 积分器和 FFT
 
 V0.4 使用分支 `metax-v0.4`，以 `MUMAXPLUS_VARIANT=V04` 启用。保留的 V0.3 分支和标签 `metax-v0.3-frozen` 均指向 `85dadb6`。同一份 V0.4 源码也可选择 `V03` 或 `BASELINE`，默认仍为 `BASELINE`。下文的实例运行步骤列出了依赖。
@@ -60,7 +100,7 @@ MUMAXPLUS_BACKEND=METAX MUMAXPLUS_FP_PRECISION=DOUBLE bash test/metax/check.sh c
 ```bash
 # 在解压后的项目根目录执行。按实例实际目录设置 MACA_PATH。
 export MACA_PATH=/opt/maca
-export MUMAXPLUS_VARIANT=V04
+export MUMAXPLUS_VARIANT=V05
 bash test/metax/check.sh probe
 ```
 
@@ -95,8 +135,8 @@ MUMAXPLUS_BACKEND=CUDA bash test/metax/check.sh full  # NVIDIA 对照环境
 export MACA_PATH=/opt/maca
 export LD_LIBRARY_PATH="$MACA_PATH/lib:$MACA_PATH/lib64:$MACA_PATH/mxgpu_llvm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export MUMAXPLUS_FP_PRECISION=SINGLE
-export PYTHONPATH="$PWD/build/check/METAX/V04/SINGLE/src/bindings:$PWD"
-python3 -P -c 'import mumaxplus as m; assert (m.GPU_BACKEND, m.GPU_VARIANT) == ("METAX", "V04"); print(m.GPU_BACKEND, m.GPU_VARIANT, m.FP_PRECISION)'
+export PYTHONPATH="$PWD/build/check/METAX/V05/SINGLE/src/bindings:$PWD"
+python3 -P -c 'import mumaxplus as m; assert (m.GPU_BACKEND, m.GPU_VARIANT) == ("METAX", "V05"); print(m.GPU_BACKEND, m.GPU_VARIANT, m.FP_PRECISION)'
 python3 -P test/metax/test_physics.py
 ```
 
@@ -105,6 +145,6 @@ python3 -P test/metax/test_physics.py
 - `cmake/MetaX.cmake` 选择 mxcc，配置 MACA 源文件和跨编译单元的设备链接。
 - `src/cudautil/mumax_{runtime,fft,rand}.hpp` 适配 MXMACA 运行时、mcFFT 和 mcRAND。
 - `src/physics/spinops.hpp` 是主机测试与实际内核共同使用的计算函数。
-- 普通 CMake 构建选择 `-DMUMAXPLUS_BACKEND=METAX -DMUMAXPLUS_VARIANT=V04`。通过 setuptools 构建时设置环境变量 `MUMAXPLUS_BACKEND=METAX`、`MUMAXPLUS_VARIANT=V04` 和 `MUMAXPLUS_FP_PRECISION=SINGLE`。建议为不同版本使用独立虚拟环境，避免安装同名扩展时覆盖原版。
+- 普通 CMake 构建选择 `-DMUMAXPLUS_BACKEND=METAX -DMUMAXPLUS_VARIANT=V05`。通过 setuptools 构建时设置环境变量 `MUMAXPLUS_BACKEND=METAX`、`MUMAXPLUS_VARIANT=V05` 和 `MUMAXPLUS_FP_PRECISION=SINGLE`。建议为不同版本使用独立虚拟环境，避免安装同名扩展时覆盖原版。
 
 参考 [mxcc 编译器指南](https://developer.metax-tech.com/api/client/document/preview/554/C500_mxccCompilerGuide_CN.html)、[MXMACA 运行时 API](https://developer.metax-tech.com/api/client/document/preview/885/index.html) 和 [mcRAND API](https://developer.metax-tech.com/api/client/document/preview/361/mcRAND_API_Reference_CN.html)。

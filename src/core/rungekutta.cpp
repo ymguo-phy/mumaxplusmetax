@@ -13,6 +13,51 @@
 #include "timesolver.hpp"
 #include "variable.hpp"
 
+#ifdef MUMAXPLUS_V05
+#include <stdexcept>
+#include <typeinfo>
+
+#include "rkfusion.hpp"
+
+namespace {
+
+// Pack one tableau row in stage order. Coefficients are evaluated on the
+// host with the same real precision and parenthesization as the scalar path.
+RKTerms packTerms(const Field& initial, const std::vector<Field>& k, real dt,
+                  const std::vector<real>& weights,
+                  const std::vector<real>* embedded = nullptr) {
+  RKTerms terms{};
+  for (size_t i = 0; i < weights.size(); ++i) {
+    const real coefficient = embedded ? weights[i] - (*embedded)[i] : weights[i];
+    // The final derivative can be absent in fixed-step Dormand-Prince.
+    if (coefficient == 0)
+      continue;
+    const Field& f = k[i];
+    if (f.ncomp() != 3 || f.system() != initial.system())
+      throw std::invalid_argument("Incompatible Runge-Kutta derivative field");
+    terms.terms[terms.count++] = {dt * coefficient, f.device_ptr(0),
+                                  f.device_ptr(1), f.device_ptr(2)};
+  }
+  return terms;
+}
+
+bool tryUpdateStage(const Variable& x, const Field& initial, const std::vector<Field>& k,
+                    real dt, const std::vector<real>& weights) {
+  // Custom variable classes may impose other constraints in their set()
+  // method. Preserve virtual assignment for them and for non-vector states.
+  const bool normalize = typeid(x) == typeid(NormalizedVariable);
+  if ((!normalize && typeid(x) != typeid(Variable)) || initial.ncomp() != 3 ||
+      initial.empty() || weights.size() > RKTerms::capacity)
+    return false;
+
+  const RKTerms terms = packTerms(initial, k, dt, weights);
+  updateRKStage(x.field().cu(), initial.cu(), terms, normalize);
+  return true;
+}
+
+}  // namespace
+#endif
+
 RungeKuttaStepper::RungeKuttaStepper(TimeSolver* solver, RKmethod method)
     : butcher_(ButcherTableau::get(method)) {
   setParentTimeSolver(solver);
@@ -128,8 +173,12 @@ void RungeKuttaStepper::RungeKuttaStageExecutor::setStageX(int stage) {
   if (stage == 0)
     return;
 
-  Field xstage = x0;
   auto dt = stepper.solver_->timestep();
+#ifdef MUMAXPLUS_V05
+  if (tryUpdateStage(x, x0, k, dt, butcher.rkMatrix[stage]))
+    return;
+#endif
+  Field xstage = x0;
   for (int i = 0; i < stage; i++) {
 #ifdef MUMAXPLUS_V04
     if (butcher.rkMatrix[stage][i] == 0)
@@ -145,8 +194,12 @@ void RungeKuttaStepper::RungeKuttaStageExecutor::setStageX(int stage) {
 }
 
 void RungeKuttaStepper::RungeKuttaStageExecutor::setFinalX() {
-  Field xstage = x0;
   auto dt = stepper.solver_->timestep();
+#ifdef MUMAXPLUS_V05
+  if (tryUpdateStage(x, x0, k, dt, butcher.weights1))
+    return;
+#endif
+  Field xstage = x0;
 
   for (int i = 0; i < stepper.nStages(); i++) {
 #ifdef MUMAXPLUS_V04
@@ -167,11 +220,16 @@ void RungeKuttaStepper::RungeKuttaStageExecutor::resetX() {
 }
 
 real RungeKuttaStepper::RungeKuttaStageExecutor::getError() const {
+  auto dt = stepper.solver_->timestep();
+#ifdef MUMAXPLUS_V05
+  if (x0.ncomp() == 3 && !x0.empty() && butcher.weights1.size() <= RKTerms::capacity) {
+    const auto terms = packTerms(x0, k, dt, butcher.weights1, &butcher.weights2);
+    return maxRKError(x0.system()->cu(), terms);
+  }
+#endif
   Field err(x.system(), x.ncomp());
 
   err.makeZero();
-
-  auto dt = stepper.solver_->timestep();
 
   for (int i = 0; i < stepper.nStages(); i++) {
 #ifdef MUMAXPLUS_V04
