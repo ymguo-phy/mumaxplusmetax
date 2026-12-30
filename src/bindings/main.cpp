@@ -2,6 +2,11 @@
 
 PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
   m.attr("FP_PRECISION") = FP_PRECISION;
+#ifdef MUMAXPLUS_METAX
+  m.attr("GPU_BACKEND") = "METAX";
+#else
+  m.attr("GPU_BACKEND") = "CUDA";
+#endif
   wrap_fieldquantity(m);
   wrap_altermagnetfieldquantity(m);
   wrap_antiferromagnetfieldquantity(m);

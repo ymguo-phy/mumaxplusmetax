@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cufft.h>
+#include "mumax_fft.hpp"
 
 #include <memory>
 #include <vector>
@@ -51,9 +51,12 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
   const StrayFieldKernel& kernel() const { return kernel_; }
 
  private:
+  void releaseResources() noexcept;
   StrayFieldKernel kernel_;
   int3 fftSize;
   std::vector<complex*> kfft, mfft, hfft;
-  cufftHandle forwardPlan;
-  cufftHandle backwardPlan;
+  cufftHandle forwardPlan{};
+  cufftHandle backwardPlan{};
+  bool forwardReady = false;
+  bool backwardReady = false;
 };

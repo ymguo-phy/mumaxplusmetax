@@ -104,8 +104,11 @@ target_include_directories(physics PUBLIC .)
 
 target_link_libraries(physics PUBLIC core linsolver)
 
-link_directories(${CUDA_LIBRARY_DIR})
-target_link_libraries(physics PRIVATE cufft curand)
+if(MUMAXPLUS_BACKEND STREQUAL "METAX")
+    target_link_libraries(physics PRIVATE "${MUMAX_MCFFT}" "${MUMAX_MCRAND}")
+else()
+    target_link_libraries(physics PRIVATE cufft curand)
+endif()
 
 
 # On Windows, the cufft and curand DLLs (also required by mumax³) are not found by default.

@@ -89,18 +89,15 @@ __device__ __host__ inline bool Grid::cellInGrid(int3 coo) const {
 }
 
 __device__ __host__ inline bool Grid::overlaps(Grid other) const {
-// When compiling for device, use min and max from cuda api.
-// When compiling for host (__CUDA_ARCH__ undefined), use min and max from std.
-#ifndef __CUDA_ARCH__
-  using std::max;
-  using std::min;
-#endif
-
-  int x1 = max(origin_.x, other.origin_.x);
-  int y1 = max(origin_.y, other.origin_.y);
-  int z1 = max(origin_.z, other.origin_.z);
-  int x2 = min(origin_.x + size_.x, other.origin_.x + other.size_.x);
-  int y2 = min(origin_.y + size_.y, other.origin_.y + other.size_.y);
-  int z2 = min(origin_.z + size_.z, other.origin_.z + other.size_.z);
-  return (x2 - x1) > 0 && (y2 - y1) > 0 && (z2 - z1) > 0;
+  // Test intersection of half-open intervals without vendor-specific
+  // device min/max overloads. Empty boxes never overlap.
+  if (size_.x <= 0 || size_.y <= 0 || size_.z <= 0 ||
+      other.size_.x <= 0 || other.size_.y <= 0 || other.size_.z <= 0)
+    return false;
+  return origin_.x < other.origin_.x + other.size_.x &&
+         other.origin_.x < origin_.x + size_.x &&
+         origin_.y < other.origin_.y + other.size_.y &&
+         other.origin_.y < origin_.y + size_.y &&
+         origin_.z < other.origin_.z + other.size_.z &&
+         other.origin_.z < origin_.z + size_.z;
 }

@@ -1,9 +1,10 @@
-#include <curand.h>
+#include "mumax_rand.hpp"
 
 #include "constants.hpp"
 #include "cudalaunch.hpp"
 #include "ferromagnet.hpp"
 #include "field.hpp"
+#include "gpubuffer.hpp"
 #include "parameter.hpp"
 #include "thermalnoise.hpp"
 #include "world.hpp"
@@ -26,15 +27,14 @@ __global__ void k_thermalNoise(CuField noiseField,
                                real preFactor) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
-  // When outside the geometry, set to zero and return early
-  if (!noiseField.cellInGeometry(idx)) {
-    if (noiseField.cellInGrid(idx))
-      noiseField.setVectorInCell(idx, real3{0, 0, 0});
+  if (!noiseField.cellInGrid(idx))
+    return;
+
+  // The output buffer already contains raw normal samples in every cell.
+  if (!noiseField.cellInGeometry(idx) || msat.valueAt(idx) == 0) {
+    noiseField.setVectorInCell(idx, real3{0, 0, 0});
     return;
   }
-
-  if (!noiseField.cellInGrid(idx) || msat.valueAt(idx) == 0)
-    return;
 
   real Ms = msat.valueAt(idx);
   real T = temperature.valueAt(idx);
@@ -58,18 +58,19 @@ Field evalThermalNoise(const Ferromagnet* magnet) {
   real mean = 0.0;
   real stddev = 1.0;
 
-  // CUDA RNG is only compatible with even N.
+  // Normal generation needs an even number of samples.
   if (N % 2) {
-    real* tmp;
-    cudaMalloc(&tmp, (N + 1) * sizeof(real));
+    GpuBuffer<real> tmp(N + 1);
     for (int c = 0; c < 3; c++) {
-      generateRandNormal(magnet->randomGenerator, tmp, N + 1, mean, stddev);
-      cudaMemcpy(noise.device_ptr(c), tmp, N * sizeof(real), cudaMemcpyDeviceToDevice);
+      checkRandResult(generateRandNormal(magnet->randomGenerator, tmp.get(), N + 1,
+                                         mean, stddev));
+      checkCudaError(cudaMemcpyAsync(noise.device_ptr(c), tmp.get(), N * sizeof(real),
+                                     cudaMemcpyDeviceToDevice, getCudaStream()));
     }
-    cudaFree(tmp);
   } else {
     for (int c = 0; c < 3; c++)
-      generateRandNormal(magnet->randomGenerator, noise.device_ptr(c), N, mean, stddev);
+      checkRandResult(generateRandNormal(magnet->randomGenerator, noise.device_ptr(c),
+                                         N, mean, stddev));
   }
 
   auto msat = magnet->msat.cu();

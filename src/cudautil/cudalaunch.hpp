@@ -4,6 +4,9 @@
 #include "cudastream.hpp"
 
 const int BLOCKDIM = 256;
+// Every reduction halves the number of active lanes at each barrier.
+static_assert(BLOCKDIM > 0 && (BLOCKDIM & (BLOCKDIM - 1)) == 0,
+              "Reduction kernels require a power-of-two block size");
 
 // Source: https://devblogs.nvidia.com/cplusplus-11-in-cuda-variadic-templates/
 template <typename... Arguments>

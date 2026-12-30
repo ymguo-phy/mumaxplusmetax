@@ -1,6 +1,6 @@
 #include "ferromagnet.hpp"
 
-#include <curand.h>
+#include "mumax_rand.hpp"
 #include <math.h>
 
 #include <cfloat>
@@ -9,6 +9,7 @@
 #include <random>
 
 #include "fieldquantity.hpp"
+#include "cudastream.hpp"
 #include "gpubuffer.hpp"
 #include "minimizer.hpp"
 #include "mumaxworld.hpp"
@@ -78,12 +79,9 @@ Ferromagnet::Ferromagnet(std::shared_ptr<System> system_ptr,
     randomField.setData(&randomValues[0]);
     magnetization_.set(randomField);
   }
-  // Initialize CUDA RNG
-  // TODO: move the generator to somewhere else
-  curandCreateGenerator(&randomGenerator, CURAND_RNG_PSEUDO_DEFAULT);
   thermalSeed = static_cast<int>(
       std::chrono::high_resolution_clock::now().time_since_epoch().count());
-  curandSetPseudoRandomGeneratorSeed(randomGenerator, thermalSeed);
+  resetNoiseGenerator();
 }
 
 Ferromagnet::Ferromagnet(MumaxWorld* world,
@@ -97,9 +95,19 @@ Ferromagnet::~Ferromagnet() {
   curandDestroyGenerator(randomGenerator);
 }
 void Ferromagnet::resetNoiseGenerator() {
-  curandDestroyGenerator(randomGenerator);
-  curandCreateGenerator(&randomGenerator, CURAND_RNG_PSEUDO_DEFAULT);
-  curandSetPseudoRandomGeneratorSeed(randomGenerator, thermalSeed);
+  curandGenerator_t next = nullptr;
+  checkRandResult(curandCreateGenerator(&next, CURAND_RNG_PSEUDO_DEFAULT));
+  try {
+    // Generating, copying and consuming the noise must share the same stream.
+    checkRandResult(curandSetStream(next, getCudaStream()));
+    checkRandResult(curandSetPseudoRandomGeneratorSeed(next, thermalSeed));
+  } catch (...) {
+    curandDestroyGenerator(next);
+    throw;
+  }
+  if (randomGenerator)
+    curandDestroyGenerator(randomGenerator);
+  randomGenerator = next;
 }
 const Variable* Ferromagnet::magnetization() const {
   return &magnetization_;

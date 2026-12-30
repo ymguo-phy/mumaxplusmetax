@@ -1,6 +1,8 @@
-#include <cufft.h>
+#include "mumax_fft.hpp"
 
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "constants.hpp"
@@ -99,7 +101,8 @@ __global__ void k_unpad(CuField out, CuField in) {
 
 static void checkCufftResult(cufftResult result) {
   if (result != CUFFT_SUCCESS)
-    throw std::runtime_error("cufft error in demag convolution");
+    throw std::runtime_error("GPU FFT error in demag convolution, status " +
+                             std::to_string(static_cast<int>(result)));
 }
 
 __global__ void k_apply_kernel_3d(complex* hx,
@@ -163,40 +166,51 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
               eps,
               switchingradius),
       kfft(6),
-      hfft(3),
-      mfft(3) {
+      mfft(3),
+      hfft(3) {
   int3 size = kernel_.grid().size();
   fftSize = {size.x / 2 + 1, size.y, size.z};
   int ncells = fftSize.x * fftSize.y * fftSize.z;
 
-  for (auto& p : kfft)
-    cudaMalloc(reinterpret_cast<void**>(&p), ncells * sizeof(complex));
-  for (auto& p : mfft)
-    cudaMalloc(reinterpret_cast<void**>(&p), ncells * sizeof(complex));
-  for (auto& p : hfft)
-    cudaMalloc(reinterpret_cast<void**>(&p), ncells * sizeof(complex));
-
-  checkCufftResult(cufftPlan3d(&forwardPlan, size.z, size.y, size.x, FFT));
-  checkCufftResult(cufftPlan3d(&backwardPlan, size.z, size.y, size.x, IFFT));
-
-  cufftSetStream(forwardPlan, getCudaStream());
-  cufftSetStream(backwardPlan, getCudaStream());
-
-  for (int comp = 0; comp < 6; comp++)
-    checkCufftResult(
-        fftExec(forwardPlan, kernel_.field().device_ptr(comp), kfft.at(comp)));
+  try {
+    for (auto buffers : {&kfft, &mfft, &hfft}) {
+      for (auto& p : *buffers) {
+        void* ptr = nullptr;
+        auto status = cudaMalloc(&ptr, ncells * sizeof(complex));
+        if (status != cudaSuccess)
+          throw std::runtime_error(std::string("FFT allocation failed: ") +
+                                   cudaGetErrorString(status));
+        p = static_cast<complex*>(ptr);
+      }
+    }
+    checkCufftResult(cufftPlan3d(&forwardPlan, size.z, size.y, size.x, FFT));
+    forwardReady = true;
+    checkCufftResult(cufftPlan3d(&backwardPlan, size.z, size.y, size.x, IFFT));
+    backwardReady = true;
+    checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
+    checkCufftResult(cufftSetStream(backwardPlan, getCudaStream()));
+    for (int comp = 0; comp < 6; comp++)
+      checkCufftResult(
+          fftExec(forwardPlan, kernel_.field().device_ptr(comp), kfft.at(comp)));
+  } catch (...) {
+    releaseResources();
+    throw;
+  }
 }
 
 StrayFieldFFTExecutor::~StrayFieldFFTExecutor() {
-  for (auto p : mfft)
-    cudaFree(p);
-  for (auto p : kfft)
-    cudaFree(p);
-  for (auto p : hfft)
-    cudaFree(p);
+  releaseResources();
+}
 
-  checkCufftResult(cufftDestroy(forwardPlan));
-  checkCufftResult(cufftDestroy(backwardPlan));
+void StrayFieldFFTExecutor::releaseResources() noexcept {
+  if (backwardReady)
+    cufftDestroy(backwardPlan);
+  if (forwardReady)
+    cufftDestroy(forwardPlan);
+  for (auto buffers : {&kfft, &mfft, &hfft})
+    for (auto p : *buffers)
+      if (p)
+        cudaFree(p);
 }
 
 Field StrayFieldFFTExecutor::exec() const {

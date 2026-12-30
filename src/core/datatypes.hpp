@@ -1,7 +1,11 @@
 #pragma once
 
+#include "mumax_runtime.hpp"
+#ifdef MUMAXPLUS_METAX
+#include "mumax_fft.hpp"
+#else
 #include <cuComplex.h>
-#include <cuda_runtime_api.h>
+#endif
 
 #include <iostream>
 

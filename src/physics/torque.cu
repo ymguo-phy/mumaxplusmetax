@@ -6,6 +6,7 @@
 #include "ferromagnet.hpp"
 #include "field.hpp"
 #include "parameter.hpp"
+#include "spinops.hpp"
 #include "stt.hpp"
 #include "timesolver.hpp"
 #include "torque.hpp"
@@ -39,10 +40,7 @@ __global__ void k_llgtorque(CuField torque,
   real3 h = hField.vectorAt(idx);
   real a = alpha.valueAt(idx);
   real g = gamma.valueAt(idx);
-  real3 mxh = cross(m, h);
-  real3 mxmxh = cross(m, mxh);
-  real3 t = -g / (1 + a * a) * (mxh + a * mxmxh);
-  torque.setVectorInCell(idx, t);
+  torque.setVectorInCell(idx, spinops::llgTorque(m, h, a, g));
 }
 
 Field evalLlgTorque(const Ferromagnet* magnet) {

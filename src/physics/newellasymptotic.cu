@@ -4,7 +4,7 @@
     This method is based on the method used in OOMMF.
     https://math.nist.gov/~MDonahue/talks/mmm2020-talk.pdf
  */
-__host__ __device__ real calcAsymptoticNxx(int3 idx, real3 cellsize, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNxx(int3 idx, real3 cellsize, int order) {
   double hx2 = cellsize.x * cellsize.x;
   double hy2 = cellsize.y * cellsize.y;
   double hz2 = cellsize.z * cellsize.z;
@@ -580,7 +580,7 @@ __host__ __device__ real calcAsymptoticNxx(int3 idx, real3 cellsize, int order) 
 }
 
 // clang-format on
-__host__ __device__ real calcAsymptoticNxy(int3 idx, real3 cellsize, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNxy(int3 idx, real3 cellsize, int order) {
   double hx = cellsize.x;
   double hy = cellsize.y;
   double hz = cellsize.z;
@@ -999,24 +999,24 @@ __host__ __device__ real calcAsymptoticNxy(int3 idx, real3 cellsize, int order) 
 
 // reuse Nxx and Nxy by permutating the arguments to implement the other kernel
 // components
-real calcAsymptoticNyy(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNyy(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxx({idx.y, idx.z, idx.x}, {cs.y, cs.z, cs.x}, order);
 }
-real calcAsymptoticNzz(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNzz(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxx({idx.z, idx.x, idx.y}, {cs.z, cs.x, cs.y}, order);
 }
-real calcAsymptoticNxz(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNxz(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxy({idx.x, idx.z, idx.y}, {cs.x, cs.z, cs.y}, order);
 }
-real calcAsymptoticNyx(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNyx(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxy({idx.y, idx.x, idx.z}, {cs.y, cs.x, cs.z}, order);
 }
-real calcAsymptoticNyz(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNyz(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxy({idx.y, idx.z, idx.x}, {cs.y, cs.z, cs.x}, order);
 }
-real calcAsymptoticNzx(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNzx(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxy({idx.z, idx.x, idx.y}, {cs.z, cs.x, cs.y}, order);
 }
-real calcAsymptoticNzy(int3 idx, real3 cs, int order) {
+MUMAXPLUS_NEWELL_FN real calcAsymptoticNzy(int3 idx, real3 cs, int order) {
   return calcAsymptoticNxy({idx.z, idx.y, idx.x}, {cs.z, cs.y, cs.x}, order);
 }

@@ -4,7 +4,7 @@
  *  This function implements Eq. 27 in the paper of Newell.
  *  @see https://doi.org/10.1029/93JB00694
  */
-__host__ __device__ static inline double Nxx_indefinite(int3 idx, real3 cellsize) {
+MUMAXPLUS_NEWELL_FN static inline double Nxx_indefinite(int3 idx, real3 cellsize) {
   double x = idx.x * cellsize.x;
   double y = idx.y * cellsize.y;
   double z = idx.z * cellsize.z;
@@ -30,7 +30,7 @@ __host__ __device__ static inline double Nxx_indefinite(int3 idx, real3 cellsize
  *  This function implements Eq. 32 in the paper of Newell.
  *  @see https://doi.org/10.1029/93JB00694
  */
-__host__ __device__ static inline double Nxy_indefinite(int3 idx, real3 cellsize) {
+MUMAXPLUS_NEWELL_FN static inline double Nxy_indefinite(int3 idx, real3 cellsize) {
   // Nxy=0 if x=0 and y=0, return early and avoid DBZ
   if (idx.y == 0 || idx.x == 0)
     return 0.0;
@@ -59,7 +59,7 @@ __host__ __device__ static inline double Nxy_indefinite(int3 idx, real3 cellsize
  *  The kernel components Nxx, Nxy, ... are a weighted sum of the indefinite
  *  integrals. This helper function returns the correct weight.
  */
-__host__ __device__ static inline int newellWeight(int3 dr) {
+MUMAXPLUS_NEWELL_FN static inline int newellWeight(int3 dr) {
   switch (dr.x * dr.x + dr.y * dr.y + dr.z * dr.z) {
     case 0:  // center
       return 8;
@@ -74,7 +74,7 @@ __host__ __device__ static inline int newellWeight(int3 dr) {
   }
 }
 
-__host__ __device__ real calcNewellNxx(int3 idx, real3 cellsize) {
+MUMAXPLUS_NEWELL_FN real calcNewellNxx(int3 idx, real3 cellsize) {
   // TODO: the computation of the kernel can maybe be further optimized
   //       by caching (or pre-computation of) the Nxx_indefinite results
   double result = 0;
@@ -93,7 +93,7 @@ __host__ __device__ real calcNewellNxx(int3 idx, real3 cellsize) {
   return result;
 }
 
-__host__ __device__ real calcNewellNxy(int3 idx, real3 cellsize) {
+MUMAXPLUS_NEWELL_FN real calcNewellNxy(int3 idx, real3 cellsize) {
   if (idx.x == 0 || idx.y == 0)
     return 0;
 
@@ -114,24 +114,24 @@ __host__ __device__ real calcNewellNxy(int3 idx, real3 cellsize) {
 
 // reuse Nxx and Nxy by permutating the arguments to implement the other kernel
 // components
-real calcNewellNyy(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNyy(int3 idx, real3 cs) {
   return calcNewellNxx({idx.y, idx.z, idx.x}, {cs.y, cs.z, cs.x});
 }
-real calcNewellNzz(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNzz(int3 idx, real3 cs) {
   return calcNewellNxx({idx.z, idx.x, idx.y}, {cs.z, cs.x, cs.y});
 }
-real calcNewellNxz(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNxz(int3 idx, real3 cs) {
   return calcNewellNxy({idx.x, idx.z, idx.y}, {cs.x, cs.z, cs.y});
 }
-real calcNewellNyx(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNyx(int3 idx, real3 cs) {
   return calcNewellNxy({idx.y, idx.x, idx.z}, {cs.y, cs.x, cs.z});
 }
-real calcNewellNyz(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNyz(int3 idx, real3 cs) {
   return calcNewellNxy({idx.y, idx.z, idx.x}, {cs.y, cs.z, cs.x});
 }
-real calcNewellNzx(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNzx(int3 idx, real3 cs) {
   return calcNewellNxy({idx.z, idx.x, idx.y}, {cs.z, cs.x, cs.y});
 }
-real calcNewellNzy(int3 idx, real3 cs) {
+MUMAXPLUS_NEWELL_FN real calcNewellNzy(int3 idx, real3 cs) {
   return calcNewellNxy({idx.z, idx.y, idx.x}, {cs.z, cs.y, cs.x});
 }

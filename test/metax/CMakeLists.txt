@@ -1,0 +1,15 @@
+add_executable(spinops_host spinops_test.cpp)
+target_compile_features(spinops_host PRIVATE cxx_std_17)
+add_test(NAME spinops.host COMMAND spinops_host)
+
+if(NOT MUMAXPLUS_HOST_TESTS_ONLY)
+    # Keep the probe independent of FFT, RNG, pybind11 and Python.
+    add_executable(spinops_gpu spinops_gpu.cu ../../src/cudautil/cudastream.cu)
+    target_include_directories(spinops_gpu PRIVATE ../../src/physics ../../src/cudautil)
+    if(MUMAXPLUS_BACKEND STREQUAL "METAX")
+        set_target_properties(spinops_host PROPERTIES POSITION_INDEPENDENT_CODE OFF)
+        mumax_metax_sources(spinops_gpu)
+        mumax_metax_link(spinops_gpu)
+    endif()
+    add_test(NAME spinops.gpu COMMAND spinops_gpu)
+endif()

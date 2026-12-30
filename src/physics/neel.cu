@@ -4,6 +4,7 @@
 #include "ferromagnet.hpp"
 #include "field.hpp"
 #include "neel.hpp"
+#include "spinops.hpp"
 
 __global__ void k_neelvector(CuField neel,
                              const CuField mag1,
@@ -23,7 +24,7 @@ __global__ void k_neelvector(CuField neel,
   real ms1 = msat1.valueAt(idx);
   real ms2 = msat2.valueAt(idx);
 
-  neel.setVectorInCell(idx, (ms1 * m1 - ms2 * m2) / (ms1 + ms2));
+  neel.setVectorInCell(idx, spinops::neelVector(m1, m2, ms1, ms2));
 }
 
 Field evalNeelvector(const HostMagnet* magnet) {

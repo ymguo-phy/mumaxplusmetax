@@ -1,6 +1,6 @@
 #include "magnet.hpp"
 
-#include <curand.h>
+#include "mumax_rand.hpp"
 #include <math.h>
 
 #include <cfloat>

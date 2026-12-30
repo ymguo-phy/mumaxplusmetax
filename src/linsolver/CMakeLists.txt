@@ -15,5 +15,7 @@ target_include_directories(linsolver PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECT
 target_include_directories(linsolver PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(linsolver PUBLIC core)
 
-set_target_properties(linsolver PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+if(MUMAXPLUS_BACKEND STREQUAL "CUDA")
+    set_target_properties(linsolver PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+endif()
 set_target_properties(linsolver PROPERTIES POSITION_INDEPENDENT_CODE ON)

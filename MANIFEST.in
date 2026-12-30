@@ -1,4 +1,8 @@
 include CMakeLists.txt
+include METAX.md
+recursive-include cmake *.cmake
+recursive-include test/metax *.cpp *.cu *.py *.sh CMakeLists.txt
+include test/test_gamma.py test/test_strayfield.py
 
 recursive-include examples *.py *ipynb
 

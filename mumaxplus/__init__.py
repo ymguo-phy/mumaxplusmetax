@@ -58,6 +58,8 @@ match _FP_allowed_vals.get(FP_PRECISION.upper()):
     case _:
         raise RuntimeError(f"Unknown MUMAXPLUS_FP_PRECISION='{FP_PRECISION}'")
 
+GPU_BACKEND = getattr(_cpp, "GPU_BACKEND", "UNKNOWN")
+
 ## Populate the "mumaxplus." namespace
 from .altermagnet import Altermagnet
 from .antiferromagnet import Antiferromagnet
@@ -86,6 +88,7 @@ FP_PRECISION = {1: "SINGLE", 2: "DOUBLE"}.get(
 )  # Use _cpp value, as that is certainly the correct one
 
 __all__ = [
+    "GPU_BACKEND",
     "_cpp",
     "Altermagnet",
     "Antiferromagnet",

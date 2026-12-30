@@ -1,6 +1,6 @@
 #pragma once
 
-#include <curand.h>
+#include "mumax_rand.hpp"
 
 #include <map>
 #include <memory>
@@ -47,8 +47,8 @@ class Ferromagnet : public Magnet {
 
   int getThermalSeed() const { return thermalSeed; }
   void setThermalSeed(int value) {
+    checkRandResult(curandSetPseudoRandomGeneratorSeed(randomGenerator, value));
     thermalSeed = value;
-    curandSetPseudoRandomGeneratorSeed(randomGenerator, thermalSeed);
   }
   void resetNoiseGenerator();
 
@@ -97,7 +97,7 @@ class Ferromagnet : public Magnet {
   Parameter frozenSpins;
   real RelaxTorqueThreshold;
 
-  curandGenerator_t randomGenerator;
+  curandGenerator_t randomGenerator = nullptr;
 
   DmiTensor dmiTensor;
 

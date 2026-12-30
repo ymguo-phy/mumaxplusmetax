@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 
@@ -12,9 +13,30 @@ from setuptools.command.develop import develop
 from setuptools.command.install import install
 
 
+BACKEND = os.environ.get("MUMAXPLUS_BACKEND", "CUDA").upper()
+if BACKEND not in {"CUDA", "METAX"}:
+    raise ValueError("MUMAXPLUS_BACKEND must be CUDA or METAX")
+
+
+def build_precisions():
+    selected = os.environ.get("MUMAXPLUS_FP_PRECISION", "").upper()
+    if not selected:
+        return ("SINGLE", "DOUBLE")
+    if selected in {"SINGLE", "1", "32"}:
+        return ("SINGLE",)
+    if selected in {"DOUBLE", "2", "64"}:
+        return ("DOUBLE",)
+    raise ValueError("MUMAXPLUS_FP_PRECISION must be SINGLE/1/32 or DOUBLE/2/64")
+
+
+PRECISIONS = build_precisions()
+BUILD_BASE = f"build/{BACKEND.lower()}/{'-'.join(PRECISIONS).lower()}"
+
+
 class CMakeExtension(Extension):
-    def __init__(self, name, sourcedir=""):
-        Extension.__init__(self, name, sources=[])
+    def __init__(self, precision, sourcedir=""):
+        super().__init__(f"_mumaxpluscpp_{precision.lower()}", sources=[])
+        self.precision = precision
         self.sourcedir = os.path.abspath(sourcedir)
 
 
@@ -39,10 +61,15 @@ class CMakeBuild(build_ext):
             self.build_extension(ext)
 
     def build_extension(self, ext):
-        extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
+        # Even editable builds must link into a backend-specific directory.
+        # Another backend's newer in-place binary can fool an incremental build.
+        extdir = os.path.abspath(self.build_lib)
         cmake_args = [
             "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=" + extdir,
             "-DPYTHON_EXECUTABLE=" + sys.executable,
+            f"-DMUMAXPLUS_BACKEND={BACKEND}",
+            f"-DMUMAX_MODULE_NAME={ext.name}",
+            f"-DFP_PRECISION={ext.precision}",
         ]
 
         cfg = "Debug" if self.debug else "Release"
@@ -63,41 +90,23 @@ class CMakeBuild(build_ext):
         env["CXXFLAGS"] = '{} -DVERSION_INFO=\\"{}\\"'.format(
             env.get("CXXFLAGS", ""), self.distribution.get_version()
         )
-        if not os.path.exists(self.build_temp):
-            os.makedirs(self.build_temp)
-
-        precision = os.environ.get("MUMAXPLUS_FP_PRECISION")
-        aliases = {"SINGLE": ("SINGLE", "1", "32"), "DOUBLE": ("DOUBLE", "2", "64")}
-        precisions = (
-            [k for k, v in aliases.items() if precision in v]
-            if precision
-            else aliases.keys()
+        build_temp = Path(self.build_temp) / ext.precision.lower()
+        build_temp.mkdir(parents=True, exist_ok=True)
+        subprocess.check_call(
+            ["cmake", ext.sourcedir] + cmake_args,
+            cwd=build_temp,
+            env=env,
         )
-        for precision in precisions:
-            build_temp = Path(self.build_temp) / precision.lower()
-            build_temp.mkdir(parents=True, exist_ok=True)
-            cmake_precision_args = [
-                f"-DMUMAX_MODULE_NAME=_mumaxpluscpp_{precision.lower()}",
-                f"-DFP_PRECISION={precision}",
-            ]
-
-            subprocess.check_call(
-                ["cmake", ext.sourcedir] + cmake_args + cmake_precision_args,
-                cwd=build_temp,
-                env=env,
-            )
-            subprocess.check_call(
-                [
-                    "cmake",
-                    "--build",
-                    ".",
-                    "--target",
-                    f"_mumaxpluscpp_{precision.lower()}",
-                    "install",
-                ]
-                + build_args,
-                cwd=build_temp,
-            )
+        targets = [ext.name]
+        if BACKEND == "CUDA":
+            targets.append("install")
+        subprocess.check_call(
+            ["cmake", "--build", ".", "--target"] + targets + build_args,
+            cwd=build_temp,
+        )
+        if self.inplace:
+            output = Path(self.get_ext_fullpath(ext.name))
+            shutil.copy2(Path(extdir) / output.name, output)
 
 
 def _install_precommit_hook():
@@ -143,10 +152,9 @@ class InstallWithPreCommit(install):
 setup(
     long_description="",
     packages=find_packages(include=["mumaxplus", "mumaxplus.*"]),
-    ext_modules=[
-        CMakeExtension("_mumaxpluscpp_single"),
-        CMakeExtension("_mumaxpluscpp_double"),
-    ],
+    # Setuptools packages the entire build_lib directory, including stale files.
+    options={"build": {"build_base": BUILD_BASE}},
+    ext_modules=[CMakeExtension(precision) for precision in PRECISIONS],
     cmdclass=dict(
         build_ext=CMakeBuild,
         install=InstallWithPreCommit,

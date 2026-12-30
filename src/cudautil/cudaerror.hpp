@@ -1,7 +1,8 @@
 // clang-format off
 #pragma once
 
-#include <cuda_runtime_api.h>
+#include "mumax_runtime.hpp"
+#include <cstdlib>
 #include <stdio.h>
 #include <string>
 

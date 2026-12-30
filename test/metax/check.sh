@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Linux smoke test. Usage: bash test/metax/check.sh [host|probe|compile|full]
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+stage=${1:-probe}
+backend=${MUMAXPLUS_BACKEND:-METAX}
+precision=${MUMAXPLUS_FP_PRECISION:-SINGLE}
+root=${MUMAXPLUS_BUILD_ROOT:-"$PWD/build/check"}
+jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-4}
+case "$stage" in
+  host|probe|compile|full) ;;
+  *) echo "Expected host, probe, compile or full" >&2; exit 2 ;;
+esac
+if [[ "$stage" == host ]]; then
+  cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$root/host" --parallel "$jobs"
+  ctest --test-dir "$root/host" -V
+  exit 0
+fi
+
+case "$backend" in
+  METAX)
+    export MACA_PATH=${MACA_PATH:-/opt/maca}
+    export PATH="$MACA_PATH/mxgpu_llvm/bin:$MACA_PATH/bin:$PATH"
+    export LD_LIBRARY_PATH="$MACA_PATH/lib:$MACA_PATH/lib64:$MACA_PATH/mxgpu_llvm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    if ! command -v mxcc >/dev/null; then
+      echo "Cannot find mxcc. Source the MXMACA SDK environment or set MACA_PATH." >&2
+      exit 1
+    fi
+    mxcc --version
+    ;;
+  CUDA) ;;
+  *) echo "Expected MUMAXPLUS_BACKEND=METAX or CUDA" >&2; exit 2 ;;
+esac
+
+common=(-DMUMAXPLUS_BACKEND="$backend" -DCMAKE_BUILD_TYPE=Release)
+probe="$root/$backend/probe"
+cmake -S . -B "$probe" "${common[@]}" -DMUMAXPLUS_PROBE_ONLY=ON
+cmake --build "$probe" --parallel "$jobs"
+if [[ "$stage" == compile ]]; then
+  ctest --test-dir "$probe" -R '^spinops[.]host$' -V
+else
+  ctest --test-dir "$probe" -V
+fi
+if [[ "$stage" == probe ]]; then exit 0; fi
+
+case "$precision" in
+  SINGLE|DOUBLE) ;;
+  *) echo "Expected MUMAXPLUS_FP_PRECISION=SINGLE or DOUBLE" >&2; exit 2 ;;
+esac
+py=${PYTHON:-python3}
+"$py" -c 'import numpy, scipy, matplotlib, pyovf, tqdm, pytest'
+if [[ ! -f src/bindings/pybind11/CMakeLists.txt ]]; then
+  echo "Missing pybind11. Run git submodule update --init --recursive." >&2
+  exit 1
+fi
+exe=$("$py" -c 'import sys; print(sys.executable)')
+module="_mumaxpluscpp_${precision,,}"
+build="$root/$backend/$precision"
+cmake -S . -B "$build" "${common[@]}" -DFP_PRECISION="$precision" \
+  -DMUMAX_MODULE_NAME="$module" -DPYTHON_EXECUTABLE="$exe"
+cmake --build "$build" --target "$module" --parallel "$jobs"
+export MUMAXPLUS_FP_PRECISION="$precision"
+export PYTHONSAFEPATH=1
+export PYTHONPATH="$build/src/bindings:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export MPLBACKEND=Agg
+"$py" - "$backend" "$precision" "$build" <<'PY'
+from pathlib import Path
+import sys
+import mumaxplus as mx
+
+backend, precision, build = sys.argv[1:]
+binary = Path(mx._cpp.__file__).resolve()
+print(f"Loaded {mx.GPU_BACKEND} {mx.FP_PRECISION} from {binary}")
+if (mx.GPU_BACKEND, mx.FP_PRECISION) != (backend, precision) or not binary.is_relative_to(
+    Path(build).resolve()
+):
+    raise SystemExit("Wrong backend, precision or extension path")
+assert tuple(mx.Grid((17, 2, 1)).shape) == (1, 2, 17)
+PY
+if [[ "$stage" == compile ]]; then
+  echo "Compile and import checks passed. GPU execution was not tested."
+  exit 0
+fi
+"$py" -m pytest -qs test/metax/test_physics.py test/metax/reduction_test.py \
+  test/test_gamma.py test/test_strayfield.py
