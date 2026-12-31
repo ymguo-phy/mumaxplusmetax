@@ -3,9 +3,15 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2026-12-31 · Validation at 6a4e222
+
+- [CUDA timings and errors](test/metax/results/cuda-6a4e222.csv) compare V05 and V09 on a GeForce RTX 5070 Ti under CUDA 12.8. Use two alternating rounds and seven samples per round. Timings cover a single synchronized step. `smooth` changes only the candidate. No measured MetaX speedup is claimed.
+- [CUPTI launch counts](test/metax/results/cuda-launches-6a4e222.csv) count one fixed Dormand–Prince step after warm-up, outside the timer. Each `k_pad` corresponds to one demagnetization convolution in these examples.
+- CUDA single precision passed 85 tests for V06, 104 for V07 and 111 for V08 on their individual branches. The V09 candidate passed 123 tests in each precision. V05 passed 104 in each precision with 19 V07-specific tests skipped. MXMACA 3.11 compiled, linked and imported V05 and V09 in both precisions. Device execution on MetaX remains pending.
+
 ## Verification and sampling · 2026-12-31
 
-- Add `test/metax/verify.sh` and `compare_device.py` for independent V05 and candidate processes. Record the active device, magnetic fields, energy error, accepted step time and timing samples.
+- Add `test/metax/verify.sh` and `compare_device.py` for independent V05 and candidate processes. Record the active device, magnetization error, energy error, accepted step time and timing samples.
 - Collect the three mean magnetization components together in Standard Problem 4. Keep the individual energy callbacks.
 
 ## V09 · 2026-12-31 · Reduce maxima with native wave shuffles

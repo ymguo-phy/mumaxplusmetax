@@ -1,0 +1,7 @@
+backend,precision,case,grid,k_pad_v05,k_pad_v09,k_setComponent_v05,k_setComponent_v09,k_addWorldBias_v09
+CUDA,SINGLE,fixed_1sub_demag0,128x64x1,0,0,21,3,6
+CUDA,SINGLE,fixed_1sub_demag1,128x64x1,6,6,21,3,6
+CUDA,SINGLE,fixed_2sub_demag0,128x64x1,0,0,42,6,12
+CUDA,SINGLE,fixed_2sub_demag1,128x64x1,12,6,66,18,12
+CUDA,SINGLE,fixed_3sub_demag0,128x64x1,0,0,63,9,18
+CUDA,SINGLE,fixed_3sub_demag1,128x64x1,18,6,117,27,18
