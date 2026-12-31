@@ -23,6 +23,11 @@
 #include "strayfieldkernel.hpp"
 #include "system.hpp"
 
+#ifdef MUMAXPLUS_V13
+#include "ferromagnet.hpp"
+#include "spinops.hpp"
+#endif
+
 #ifdef MUMAXPLUS_V12
 #include "strayfieldtensor.cuh"
 #endif
@@ -82,7 +87,19 @@ __global__ void k_pad_film(real* dst, int width, int cells, CuField src,
   dst[size_t(2) * cells + i] = m.z;
 }
 
-// Crop the trailing destination block, optionally adding directly to Heff.
+// Real tensor spectra use the leading block, complex spectra the trailing one.
+template <bool Head>
+__device__ inline int cropIndex(int i, int3 s, int3 p) {
+  const int row = i / s.x;
+  const int z = s.z == 1 ? 0 : row / s.y;
+  const int y = row - z * s.y;
+  const int x = i - row * s.x;
+  return Head ? x + p.x * (y + p.y * z)
+              : (x + (p.x - s.x)) + p.x *
+                    ((y + (p.y - s.y)) + p.y * (z + (p.z - s.z)));
+}
+
+// Crop the destination block, optionally adding directly to Heff.
 // For accumulation, never write outside the geometry (same as k_addFields).
 template <bool Add, bool Head = false>
 __global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
@@ -94,19 +111,35 @@ __global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
       out.setVectorInCell(i, real3{0, 0, 0});
     return;
   }
-  const int3 s = out.system.grid.size();
-  const int row = i / s.x;
-  const int z = s.z == 1 ? 0 : row / s.y;
-  const int y = row - z * s.y;
-  const int x = i - row * s.x;
-  const int j = Head ? x + p.x * (y + p.y * z)
-                     : (x + (p.x - s.x)) + p.x *
-      ((y + (p.y - s.y)) + p.y * (z + (p.z - s.z)));
+  const int j = cropIndex<Head>(i, out.system.grid.size(), p);
   for (int c = 0; c < 3; ++c) {
     const real v = src[size_t(c) * cells + j];
     out.setValueInCell(i, c, Add ? out.valueAt(i, c) + v : v);
   }
 }
+#ifdef MUMAXPLUS_V13
+// Each thread consumes its own partial field before replacing it with torque.
+// No full Heff store/reload or extra torque buffer is needed.
+template <bool Head>
+__global__ void k_crop_llg(CuField out, const real* src, int3 p, int cells,
+                           CuField m, CuParameter alpha, CuParameter gamma,
+                           CuParameter frozenSpins) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (!out.cellInGrid(i))
+    return;
+  if (!out.cellInGeometry(i) || frozenSpins.valueAt(i) != 0) {
+    out.setVectorInCell(i, real3{0, 0, 0});
+    return;
+  }
+  const int j = cropIndex<Head>(i, out.system.grid.size(), p);
+  real3 h = out.vectorAt(i);
+  h.x += src[j];
+  h.y += src[size_t(cells) + j];
+  h.z += src[size_t(2) * cells + j];
+  out.setVectorInCell(i, spinops::llgTorque(
+      m.vectorAt(i), h, alpha.valueAt(i), gamma.valueAt(i)));
+}
+#endif
 #endif
 
 __global__ void k_pad(CuField out, CuField in, CuParameter msat) {
@@ -300,6 +333,10 @@ static T* allocateSpectrum(size_t count) {
   return static_cast<T*>(ptr);
 }
 
+#ifdef MUMAXPLUS_V13
+#include "ffttune.cuh"
+#endif
+
 #ifdef MUMAXPLUS_V11
 namespace {
 // Freeze policy and validate geometry at construction. Allocation is deferred:
@@ -315,6 +352,9 @@ class DeferredFFT final : public StrayFieldExecutor {
         order_(order), eps_(eps), radius_(radius) {
     if (order < 3 || order > 12)
       throw std::invalid_argument("The order should be between 3 and 12.");
+#ifdef MUMAXPLUS_V13
+    tune_ = tuneEnabled(source->grid(), dest->grid(), order, eps, radius);
+#endif
   }
 
   Method method() const override { return METHOD_FFT; }
@@ -335,16 +375,31 @@ class DeferredFFT final : public StrayFieldExecutor {
   }
   Field exec() const override { return planned().exec(); }
   void accumulate(Field& out) const override { planned().accumulate(out); }
+#ifdef MUMAXPLUS_V13
+  bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const override {
+    return planned().tryFinishLlg(out, magnet);
+  }
+#endif
 
  private:
   const StrayFieldFFTExecutor& planned() const {
+#ifdef MUMAXPLUS_V13
+    // Inspecting .kernel before first use pins its geometry without planning.
+    if (!kernel_ && tune_ && magnet_->world()->pbcRepetitions() == int3{0, 0, 0})
+      grid_ = tunedGrid(grid_, magnet_->grid().size());
+#endif
     const auto& current = kernel();
     if (!plans_)
       plans_ = std::make_unique<StrayFieldFFTExecutor>(magnet_, system_,
                                                        current, rank_);
     return *plans_;
   }
+#ifdef MUMAXPLUS_V13
+  bool tune_;
+  mutable Grid grid_;
+#else
   const Grid grid_;
+#endif
   const int rank_, order_;
   const double eps_, radius_;
   mutable std::unique_ptr<StrayFieldKernel> kernel_;
@@ -537,7 +592,17 @@ void StrayFieldFFTExecutor::accumulate(Field& out) const {
   transform(out, true);
 }
 
+#ifdef MUMAXPLUS_V13
+bool StrayFieldFFTExecutor::tryFinishLlg(Field& out, const Ferromagnet* magnet) const {
+  transform(out, true, magnet);
+  return true;
+}
+
+void StrayFieldFFTExecutor::transform(Field& out, bool add,
+                                      const Ferromagnet* llg) const {
+#else
 void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
+#endif
 #endif
   const int ncells = fftSize.x * fftSize.y * fftSize.z;
   const int cells = kernel_.grid().ncells();
@@ -609,6 +674,21 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   const int n = out.grid().ncells();
   const int3 shape = kernel_.grid().size();
   const real* result = storage.get();
+#ifdef MUMAXPLUS_V13
+  if (llg) {
+    auto m = llg->magnetization()->field().cu();
+    auto alpha = llg->alpha.cu();
+    auto gamma = llg->gamma.cu();
+    auto frozenSpins = llg->frozenSpins.cu();
+    if (tensor_)
+      cudaLaunch(n, k_crop_llg<true>, out.cu(), result, shape, cells, m,
+                 alpha, gamma, frozenSpins);
+    else
+      cudaLaunch(n, k_crop_llg<false>, out.cu(), result, shape, cells, m,
+                 alpha, gamma, frozenSpins);
+    return;
+  }
+#endif
 #ifdef MUMAXPLUS_V12
   if (tensor_) {
     if (add)

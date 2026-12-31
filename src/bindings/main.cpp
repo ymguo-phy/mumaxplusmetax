@@ -1,5 +1,8 @@
 #include "wrappers.hpp"
 #include "cudastream.hpp"
+#ifdef MUMAXPLUS_V13
+#include "ffttune.hpp"
+#endif
 
 namespace {
 // Deliberately lazy. Building and importing on SDK-only hosts must still work.
@@ -31,6 +34,29 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
   m.attr("FP_PRECISION") = FP_PRECISION;
   m.def("synchronize", &synchronizeGpu, "Wait for the MuMax+ stream.");
   m.def("runtime_device", &runtimeDevice, "Identify the device used by this extension.");
+#ifdef MUMAXPLUS_V13
+  m.def("fft_tuning_info", []() {
+    py::list records;
+    for (const auto& entry : fftTuningInfo()) {
+      py::dict record;
+      record["shape_xy"] = py::make_tuple(entry.nx, entry.ny);
+      record["selected_xy"] = py::make_tuple(entry.x, entry.y);
+      record["device"] = entry.device;
+      record["elapsed_ms"] = entry.elapsedMs;
+      record["hits"] = entry.hits;
+      py::list trials;
+      for (const auto& t : entry.trials) {
+        py::dict trial;
+        trial["grid_xy"] = py::make_tuple(t.x, t.y);
+        trial["ms"] = t.ms;
+        trials.append(trial);
+      }
+      record["trials"] = trials;
+      records.append(record);
+    }
+    return records;
+  }, "Snapshot of per-device FFT trials. All times are in milliseconds.");
+#endif
   m.attr("GPU_VARIANT") = MUMAXPLUS_VARIANT_NAME;
 #ifdef MUMAXPLUS_METAX
   m.attr("GPU_BACKEND") = "METAX";

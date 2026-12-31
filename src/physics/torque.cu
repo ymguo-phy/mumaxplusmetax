@@ -44,8 +44,16 @@ __global__ void k_llgtorque(CuField torque,
 }
 
 Field evalLlgTorque(const Ferromagnet* magnet) {
+#ifdef MUMAXPLUS_V13
+  bool fused;
+  Field h = evalFieldForLlg(magnet, fused);
+  if (fused)
+    return h;
+  Field torque(magnet->system(), 3);
+#else
   Field torque(magnet->system(), 3);
   Field h = evalEffectiveField(magnet);
+#endif
   auto m = magnet->magnetization()->field().cu();
   auto alpha = magnet->alpha.cu();
   auto gamma = magnet->gamma.cu();

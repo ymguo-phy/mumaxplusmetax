@@ -129,6 +129,15 @@ void StrayField::accumulate(Field& out) const {
 }
 #endif
 
+#ifdef MUMAXPLUS_V13
+bool StrayField::tryFinishLlg(Field& out, const Ferromagnet* magnet) const {
+  // Matching grid dimensions alone do not imply a self interaction.
+  return magnet_ == magnet && system_ == magnet->system() &&
+         out.system() == system_ && out.ncomp() == 3 &&
+         executor_->tryFinishLlg(out, magnet);
+}
+#endif
+
 Field StrayField::eval() const {
   if (assuredZero()) {
     return Field(system(), ncomp(), 0.0);

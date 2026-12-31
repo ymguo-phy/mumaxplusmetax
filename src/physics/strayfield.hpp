@@ -11,6 +11,9 @@ class Magnet;
 class Field;
 class System;
 class Grid;
+#ifdef MUMAXPLUS_V13
+class Ferromagnet;
+#endif
 
 /**
  * A StrayFieldExecutor computes the stray field of a magnet on a system.
@@ -56,6 +59,10 @@ class StrayFieldExecutor {
 #ifdef MUMAXPLUS_V11
   // Non-FFT methods retain the regular materialized result.
   virtual void accumulate(Field& out) const;
+#endif
+#ifdef MUMAXPLUS_V13
+  // On false, leave the partial field intact for the ordinary demag path.
+  virtual bool tryFinishLlg(Field&, const Ferromagnet*) const { return false; }
 #endif
 
   /** Return the method of the executor. */
@@ -160,6 +167,9 @@ class StrayField : public FieldQuantity {
   Field eval() const;
 #ifdef MUMAXPLUS_V11
   void accumulate(Field& out) const;
+#endif
+#ifdef MUMAXPLUS_V13
+  bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const;
 #endif
 
   /** Return true if one can be sure that the stray field is exactly zero. */

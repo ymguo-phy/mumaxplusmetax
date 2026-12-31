@@ -31,6 +31,9 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
   StrayFieldFFTExecutor(const Magnet*, std::shared_ptr<const System>,
                         const StrayFieldKernel&, int rank);
   void accumulate(Field& out) const override;
+#ifdef MUMAXPLUS_V13
+  bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const override;
+#endif
 #else
   StrayFieldFFTExecutor(const Magnet* magnet,
                         std::shared_ptr<const System> system,
@@ -64,7 +67,11 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
  private:
   void releaseResources() noexcept;
 #ifdef MUMAXPLUS_V11
+#ifdef MUMAXPLUS_V13
+  void transform(Field& out, bool add, const Ferromagnet* llg = nullptr) const;
+#else
   void transform(Field& out, bool add) const;
+#endif
   // Owned by the enclosing deferred executor, outlives these plans.
   const StrayFieldKernel& kernel_;
 #else

@@ -5,12 +5,15 @@ cd "$(dirname "$0")/../.."
 backend=${MUMAXPLUS_BACKEND:-METAX}
 candidate=${MUMAXPLUS_VARIANT:-V10}
 case "$backend" in METAX|CUDA) ;; *) echo "Expected METAX or CUDA" >&2; exit 2 ;; esac
+rounds=2
+repeats=7
 case "$candidate" in
   V06|V07|V08|V09) baseline=V05 ;;
   V10) baseline=V09 ;;
   V11) baseline=V10 ;;
   V12) baseline=V11 ;;
-  *) echo "Expected V06 through V12" >&2; exit 2 ;;
+  V13) baseline=V12; rounds=6; repeats=11 ;;
+  *) echo "Expected V06 through V13" >&2; exit 2 ;;
 esac
 read -r -a precisions <<< "${MUMAXPLUS_VERIFY_PRECISIONS-SINGLE DOUBLE}"
 if (( ${#precisions[@]} == 0 )); then
@@ -62,8 +65,8 @@ for precision in "${precisions[@]}"; do
   fi
   MUMAXPLUS_VARIANT="$candidate" bash test/metax/check.sh full
   "$py" test/metax/compare_device.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
-    --precision "$precision" --candidate "$candidate" --rounds "${MUMAXPLUS_ROUNDS:-2}" \
-    --repeats "${MUMAXPLUS_REPEATS:-7}" --output "$result/$precision.json"
+    --precision "$precision" --candidate "$candidate" --rounds "${MUMAXPLUS_ROUNDS:-$rounds}" \
+    --repeats "${MUMAXPLUS_REPEATS:-$repeats}" --output "$result/$precision.json"
 done
 if [[ "$backend" == METAX && "$candidate" == V11 ]]; then
   echo "Passed METAX V11 regression and V10 vs V11 comparisons for ${precisions[*]} (V10 regression omitted)"

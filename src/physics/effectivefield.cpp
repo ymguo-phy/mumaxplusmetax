@@ -17,7 +17,24 @@
 #include "mumaxworld.hpp"
 #endif
 
+#ifdef MUMAXPLUS_V13
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+
+static bool fuseLlgEnabled() {
+  const char* value = std::getenv("MUMAXPLUS_FUSE_LLG");
+  if (!value || std::strcmp(value, "1") == 0)
+    return true;
+  if (std::strcmp(value, "0") == 0)
+    return false;
+  throw std::invalid_argument("MUMAXPLUS_FUSE_LLG must be 0 or 1");
+}
+
+static Field evalEffectiveFieldImpl(const Ferromagnet* magnet, bool* fused) {
+#else
 Field evalEffectiveField(const Ferromagnet* magnet) {
+#endif
 #ifdef MUMAXPLUS_V10
   // Fuse only consecutive terms. Never include the world bias in exchange
   // observables or move it ahead of a nonzero anisotropy contribution.
@@ -48,6 +65,20 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
   if (!inhomoDmiAssuredZero(magnet)) {
     h += evalDmiField(magnet);
   }
+#ifdef MUMAXPLUS_V13
+  // Test eligibility here, after any callbacks in the preceding terms.
+  // Demag must be the last field contribution. Keep the ordered, separate
+  // evaluations if a callback could change that or any of the LLG inputs.
+  if (fused && !magnet->isSublattice() && !demagFieldAssuredZero(magnet) &&
+      !magnet->msat.isDynamic() && !magnet->alpha.isDynamic() &&
+      !magnet->gamma.isDynamic() && !magnet->frozenSpins.isDynamic() &&
+      magnetoelasticAssuredZero(magnet) && homoAfmExchangeAssuredZero(magnet) &&
+      homoDmiAssuredZero(magnet) && atmExchangeAssuredZero(magnet) &&
+      magnet->getStrayField(magnet)->tryFinishLlg(h, magnet)) {
+    *fused = true;
+    return h;
+  }
+#endif
 #ifdef MUMAXPLUS_V08
   addDemagField(h, magnet);
 #else
@@ -77,6 +108,17 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
   }
   return h;
 }
+
+#ifdef MUMAXPLUS_V13
+Field evalEffectiveField(const Ferromagnet* magnet) {
+  return evalEffectiveFieldImpl(magnet, nullptr);
+}
+
+Field evalFieldForLlg(const Ferromagnet* magnet, bool& fused) {
+  fused = false;
+  return evalEffectiveFieldImpl(magnet, fuseLlgEnabled() ? &fused : nullptr);
+}
+#endif
 
 FM_FieldQuantity effectiveFieldQuantity(const Ferromagnet* magnet) {
   return FM_FieldQuantity(magnet, evalEffectiveField, 3, "effective_field", "T");
