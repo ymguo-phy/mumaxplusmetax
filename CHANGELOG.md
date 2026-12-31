@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2026-12-31 · V10 uniform film exchange and bias
+
+- At `6546399`, use a four-neighbor stencil only for a single nonperiodic ferromagnetic layer without geometry masks, DMI or material variations. Fuse uniform world bias when no anisotropy, local bias or stray field intervenes. Preserve separate exchange and energy observables.
+- In V10, clear the last evaluated device field when removing dynamic terms. Added 23 tests covering exchange, parameter transitions, removal of scalar and vector time terms, and rejected steps. Fixed the multi-magnet stray-field fixture seed for paired input comparisons, retaining the original tolerance.
+- CUDA 12.8 on RTX 5070 Ti passed 146 tests per precision for V10. V09 passed 140 with six V10-only skips. The [synchronized timings](test/metax/results/v0.10/timings.csv) use six alternating rounds of eleven samples. [CUPTI counts](test/metax/results/v0.10/launches-fp32.csv) were collected separately. MXMACA 3.11 passed both precision builds and imports. MetaX timings are pending.
+- [Development report in Chinese](reports/v0.10/MuMaxPlus-MetaX-v0.10.pdf) and [editable source](reports/v0.10/MuMaxPlus-MetaX-v0.10.tex). Compile twice with XeLaTeX in `reports/v0.10/` using the supplied original ElegantBook 4.3 class and assets.
+
 ## 2026-12-31 · Validation at 6a4e222
 
 - [CUDA timings and errors](test/metax/results/cuda-6a4e222.csv) compare V05 and V09 on a GeForce RTX 5070 Ti under CUDA 12.8. Use two alternating rounds and seven samples per round. Timings cover a single synchronized step. `smooth` changes only the candidate. No measured MetaX speedup is claimed.

@@ -1,0 +1,216 @@
+% !TEX program = xelatex
+% ElegantBook Notebook, original ElegantBook 4.3 class and template assets.
+\documentclass[lang=cn,10pt]{elegantbook}
+
+\title{MuMax+ 沐曦移植开发报告}
+\subtitle{单层铁磁薄膜的交换场与均匀外场融合}
+\author{MuMax+ MetaX 项目}
+\institute{ymguo-phy/mumaxplusmetax}
+\date{2026 年 12 月 31 日}
+\version{0.10}
+\bioinfo{代码版本}{6546399}
+\extrainfo{以 V0.9 为对照，分别验证交换场、交换能和完整积分步。}
+\setcounter{tocdepth}{3}
+\logo{logo-blue.png}
+\cover{cover.jpg}
+
+\begin{document}
+\maketitle
+\frontmatter
+\tableofcontents
+\mainmatter
+
+\chapter{薄膜交换场的计算路径}
+\section{本轮结论}
+单层铁磁薄膜在材料均匀、边界简单时，每个格点最多只有四个有效近邻。
+V0.10 使用线性索引直接访问这些近邻，并在满足条件时把全局外场加到同一次写回中。
+在 RTX 5070 Ti 的 $1024\times512$ 算例中，关闭退磁场后，单精度交换场的加速比为
+\textbf{3.86 倍}，完整积分步为 \textbf{1.16 倍}。
+打开退磁场的两组薄膜仍需做 FFT 卷积，完整步的收益见第 3 章。
+
+沐曦 MXMACA 3.11 环境已经通过单、双精度编译、链接和模块导入。
+本轮未在 C550 上执行计算，不能据此估计沐曦设备上的加速比。
+
+\section{从六个方向缩减到四个近邻}
+设 $\mathbf m_i$ 为格点 $i$ 的单位磁化向量，$M_s$ 为饱和磁化强度，
+$A$ 为交换刚度，$\Delta_\nu$ 为方向 $\nu$ 的网格间距。按 MuMax+ 输出的特斯拉单位，
+均匀薄膜的离散交换场为
+\begin{equation}
+ \mathbf B_{{\rm ex},i} =
+ \frac{1}{M_s}\sum_{\nu\in\{-x,+x,-y,+y\}\cap\mathcal N_i}
+ \frac{2A}{\Delta_\nu^2}\left(\mathbf m_{i+\nu}-\mathbf m_i\right).
+\end{equation}
+$\mathcal N_i$ 表示存在有效邻居的方向。没有 DMI 时，零法向导数边界的虚拟自旋
+等于中心自旋，差分贡献为零。开放边界直接跳过缺失的邻居。厚度只有一格且无周期
+复制时，上下两面均无贡献。新内核按原顺序累加，最后才除以 $M_s$。
+
+\section{分派条件与物理量隔离}
+每次求值都会重新检查参数。沿行读 $i\pm1$ 前检查列号，跨行读 $i\pm n_x$
+前检查行边界。网格原点无需参与局部索引运算。
+\begin{center}
+\begin{tabular}{@{}lp{0.70\linewidth}@{}}
+\toprule
+实际路径 & 触发条件及结果 \\
+\midrule
+四邻域交换场 & 独立单层铁磁体，无周期、无几何掩膜、DMI 为零，$A$ 和 $M_s$ 静态均匀且非零，区域间交换参数为默认值。\\
+融合外场 & 在上述条件下，全局偏置非零，且各向异性、局部偏置和其他磁体的杂散场都保证为零。按交换场加全局偏置的顺序写回。\\
+仅优化交换项 & 各向异性或其他外场需要单独计算时，保留原有求和顺序。独立的交换场及交换能接口始终不含外加场。\\
+通用交换场 & 其余情况保留原算子，包括子晶格、三维体、周期复制、非均匀材料和含时间项的参数。\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\chapter{数值核验与缺陷修复}
+\section{用独立的键求和核对能量}
+参考实现按每条无向近邻键只计一次，对两个端点累加相反的场贡献。
+以 $V_c$ 表示单格体积，交换能按下式独立计算，避免把两个版本共同继承的代码当作唯一依据。
+\begin{equation}
+ E_{\rm ex}=A V_c \sum_{\langle i,j\rangle}
+ \frac{\|\mathbf m_j-\mathbf m_i\|^2}{\Delta_{ij}^2}.
+\end{equation}
+新增的 12 组场与能量对照各改变外场三次，覆盖单格、单行、单列、非零原点、
+不等间距、开放边界、掩膜、周期、动态材料、局部场、各向异性及三维体。
+另有 4 项测试在同一磁体上切换材料或区域间参数，1 项比较均匀全局场和局部场的
+Heun 拒步重试。静态场对照采用单精度 $4\times10^{-6}$、双精度 $2\times10^{-13}$
+的相对和绝对容差，交换能只用相对容差。
+
+\section{撤销时间项后残留的设备数据}
+对 $11\times5$ 薄膜，先测量基准能量 $E_0$，再给 $M_s$ 加入 $+M_s/2$
+的时间项，求值后撤销。V0.9 清除了回调列表，设备端仍能读到上一次计算的增量。
+V0.10 初版在主机端直接读取静态 $M_s$，而能量算子仍使用旧值，导致两者不一致。
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+无掩膜薄膜，撤销 $M_s$ 增量后 & $\|\mathbf B_{\rm ex}\|/\|\mathbf B_{\rm ex,0}\|$ & $E_{\rm ex}/E_0$ \\
+\midrule
+V0.9 & $2/3$ & $1$ \\
+V0.10 初版 & $1$ & $1.5$ \\
+V0.10 修复后 & $1$ & $1$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+V0.10 现在同时释放缓存的动态场。对 $M_s$、$A$ 和各向异性轴分别测试有、无掩膜两种情形。
+修复前 6 项中有 5 项失败，修复后全部通过。V0.9 保留原实现，跳过这 6 项修复专项测试。
+
+\section{回归测试与可复现性}
+在 RTX 5070 Ti 上，V0.10 单、双精度各通过 146 项。V0.9 各通过 140 项，
+跳过 6 项。另跑了上游交换场、界面 DMI 及各向异性交换测试，两种精度各通过 4 项。
+
+首次单精度回归在随机多磁体的杂散场叠加测试中出现一次失败。原用例随机选网格，
+初始磁化又由系统时钟播种，无法完全重建那次输入。现用固定种子 2026 生成二者，
+保留 $10^{-10}$ 的原绝对误差门槛。固定用例复测通过，首次差异的具体原因仍未确定。
+
+\chapter{CUDA 性能与适用范围}
+\section{单次求值和完整积分步}
+表中均为同一台 RTX 5070 Ti 上的中位耗时。加速比为 V0.9 耗时除以 V0.10 耗时。
+前两行使用 $1024\times512$ 薄膜，关闭退磁场，保留交换及全局偏置；
+后六行计时完整的 Dormand--Prince 积分步。所有耗时单位为 $\mu{\rm s}$。
+\begin{center}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{单精度} & \multicolumn{3}{c}{双精度} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+算例 & V0.9 & V0.10 & 倍率 & V0.9 & V0.10 & 倍率 \\
+\midrule
+交换场求值 & 45.42 & 11.76 & 3.864 & 469.51 & 82.40 & 5.698 \\
+有效场求值 & 52.47 & 11.76 & 4.460 & 479.30 & 82.42 & 5.815 \\
+\midrule
+$1024\times512$，无退磁 & 1722.88 & 1481.96 & 1.163 & 5367.30 & 2987.78 & 1.796 \\
+$128\times64$，无退磁 & 285.28 & 224.74 & 1.269 & 357.67 & 260.08 & 1.375 \\
+$512\times256$，含退磁 & 1599.31 & 1505.80 & 1.062 & 5764.65 & 5071.73 & 1.137 \\
+$513\times257$，含退磁 & 2110.57 & 2027.40 & 1.041 & 12558.17 & 11856.32 & 1.059 \\
+\midrule
+双子晶格，含退磁 & 1287.03 & 1295.63 & 0.993 & 1642.80 & 1568.36 & 1.047 \\
+三子晶格，含退磁 & 1920.91 & 1942.62 & 0.989 & 2373.45 & 2249.68 & 1.055 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{从局部求值到整步的收益}
+下图用同一尺度比较四类负载的加速比。虚线为 $1$ 倍，条形越长代表耗时缩短越多。
+图中前两组为算子，后两组为完整步，启用退磁的一组采用 $512\times256$ 网格。
+\begin{center}
+\begin{tikzpicture}[x=1.48cm,y=0.64cm]
+\foreach \i in {0,1,...,6}{
+  \draw[black!12] (\i,0) -- (\i,6.1);
+  \node[below] at (\i,0) {\small \i};
+}
+\draw[black!50] (0,0) -- (6,0);
+\node[left] at (0,5.35) {\small 交换场};
+\fill[structurecolor] (0,5.399) rectangle (3.8638,5.791);
+\node[right] at (3.8638,5.595) {\small 3.86};
+\fill[black!48] (0,4.909) rectangle (5.6980,5.301);
+\node[right] at (5.6980,5.105) {\small 5.70};
+\node[left] at (0,3.87) {\small 有效场};
+\fill[structurecolor] (0,3.919) rectangle (4.4603,4.311);
+\node[right] at (4.4603,4.115) {\small 4.46};
+\fill[black!48] (0,3.429) rectangle (5.8153,3.821);
+\node[right] at (5.8153,3.625) {\small 5.82};
+\node[left] at (0,2.39) {\small 无退磁整步};
+\fill[structurecolor] (0,2.439) rectangle (1.1626,2.831);
+\node[right] at (1.1626,2.635) {\small 1.16};
+\fill[black!48] (0,1.949) rectangle (1.7964,2.341);
+\node[right] at (1.7964,2.145) {\small 1.80};
+\node[left] at (0,0.91) {\small 含退磁整步};
+\fill[structurecolor] (0,0.959) rectangle (1.0621,1.351);
+\node[right] at (1.0621,1.155) {\small 1.06};
+\fill[black!48] (0,0.469) rectangle (1.1366,0.861);
+\node[right] at (1.1366,0.665) {\small 1.14};
+\draw[densely dashed,black!65] (1,0) -- (1,6.1);
+\fill[structurecolor] (0,6.6) rectangle (0.23,6.97);
+\node[right] at (0.31,6.78) {\small 单精度};
+\fill[black!48] (1.35,6.6) rectangle (1.58,6.97);
+\node[right] at (1.66,6.78) {\small 双精度};
+\end{tikzpicture}
+\end{center}
+以 $1024\times512$ 无退磁薄膜为例，每步 6 次有效场求值减少的时间估算为
+$6\times(52.47-11.76)=244.26\,\mu\mathrm{s}$，与单精度整步实测减少的
+$240.92\,\mu\mathrm{s}$ 接近。双精度整步在 6 轮中的加速比范围为 $1.76$ 至 $1.84$。
+开启退磁后，FFT 及其他不变的计算占用更多时间。两组网格尺寸也不同，不能单独分离退磁开销。
+双、三子晶格仍走通用路径。表中这些对照组的变化保留为实测波动，不归因于四邻域内核。
+
+\chapter{复现实验与沐曦验证}
+\section{实验条件}
+本次测量使用 WSL2、Ubuntu 24.04、CUDA 12.8、Python 3.12.3 和 NumPy 2.6.0。
+V0.9 留档为 \texttt{c0e8cdd}，测试从
+\href{https://github.com/ymguo-phy/mumaxplusmetax/commit/6546399}{\texttt{6546399}}
+分别构建 \texttt{V09} 和 \texttt{V10}，使用同一套测试、Release 编译和紧凑 FFT 填充。
+每个精度各跑 6 轮，每轮颠倒两个版本的运行顺序，每个版本使用独立的 Python 进程。
+单个数值为每版共 66 个样本的中位数。每轮的中位数及全部计时样本随代码保存。
+
+\begin{itemize}
+\item 交换场和有效场各预热 8 次。每个样本在两次设备同步之间连续求值 32 次，
+将总时间除以 32。时间包含 Python 调用、临时场管理和内核调度，不含数组回读。
+\item 积分步预热 2 步，每个样本固定推进 $10\,\mathrm{fs}$，计时前后都同步。
+每步结束后回读磁化并求总能量。单层网格间距为 $3\,\mathrm{nm}$，全局场为
+$0.1\,\mathrm{T}$，方向沿 $+z$，$A=13\,\mathrm{pJ/m}$，铁磁体 $M_s=800\,\mathrm{kA/m}$。
+\item 另用 CUPTI 在单精度预热后的一个固定步内记录运行时内核启动。
+无退磁算例由 33 次降至 27 次，启用退磁的两组薄膜由 57 次降至 51 次。
+双、三子晶格分别保持 144 次、225 次。计数过程与性能测量分开。
+\end{itemize}
+
+\section{结果判定}
+单精度和双精度的逐格磁化绝对误差、总能量相对基准峰值误差以及 Heun 接受时间
+相对误差阈值分别为 $2\times10^{-5}$ 和 $10^{-11}$。本次 6 组短轨迹逐格磁化、总能量、拒步后磁化与接受时间的版本差均为零。
+大薄膜两项场的最大绝对差也均为 $0\,\mathrm{T}$。
+这些结果只覆盖给定初始条件及短轨迹，长时间演化仍需另测。
+
+\section{在目标设备上复测}
+在已安装完整 MXMACA、Python 依赖且初始化了子模块的仓库根目录执行以下命令。
+设备检查、两个版本的回归测试和数值对照都通过后，再解释 C550 的计时结果。
+\begin{verbatim}
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V10
+export MUMAXPLUS_EXPECT_DEVICE=C550
+export MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+bash test/metax/verify.sh
+\end{verbatim}
+\noindent
+\href{https://github.com/ymguo-phy/mumaxplusmetax/blob/metax-v0.10/METAX.md}{构建指南}
+\quad
+\href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10/test/metax/results/v0.10}{原始数据与计数}
+\quad
+\href{https://github.com/ymguo-phy/mumaxplusmetax/blob/metax-v0.10/test/metax/test_exchange10.py}{回归测试}
+\quad
+\href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.9-frozen}{V0.9 留档}
+
+\end{document}

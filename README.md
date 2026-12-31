@@ -6,7 +6,9 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
-The V09 candidate combines uniform bias accumulation, thin-film FFT plans, per-stage demagnetization reuse and wave-level maximum reductions. Choose V05 through V09 with `MUMAXPLUS_VARIANT`. Direct builds default to BASELINE.
+V10 adds a four-neighbor exchange kernel for uniform ferromagnetic films and fuses the world bias when the summation order permits it. Set `MUMAXPLUS_VARIANT=V10` to opt in. Direct builds still default to BASELINE. The verification script now compares V09 and V10 by default.
+
+[中文开发报告（PDF）](reports/v0.10/MuMaxPlus-MetaX-v0.10.pdf) · [LaTeX source](reports/v0.10/MuMaxPlus-MetaX-v0.10.tex) · [CUDA measurements](test/metax/results/v0.10/) · [V0.9 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.9-frozen)
 
 **Hardware status** — CUDA regression tested on an RTX 5070 Ti. MXMACA 3.11 builds and imports in both precisions. A C500/C550 execution result is still pending.
 
@@ -14,7 +16,7 @@ The V09 candidate combines uniform bias accumulation, thin-film FFT plans, per-s
 git clone --recurse-submodules https://github.com/ymguo-phy/mumaxplusmetax.git
 cd mumaxplusmetax
 # Linux, full MXMACA SDK, C++17, CMake >= 3.24, Make or Ninja
-MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V09 bash test/metax/check.sh probe
+MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V10 bash test/metax/check.sh probe
 # With the Python and SDK dependencies listed in METAX.md
 MUMAXPLUS_BACKEND=METAX bash test/metax/verify.sh
 ```
