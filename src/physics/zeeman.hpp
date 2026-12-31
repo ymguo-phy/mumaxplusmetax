@@ -12,6 +12,9 @@ bool magnetBiasFieldAssuredZero(const Ferromagnet*);
 bool externalFieldAssuredZero(const Ferromagnet*);
 
 Field evalExternalField(const Ferromagnet*);
+#ifdef MUMAXPLUS_V06
+void addExternalFieldTo(Field&, const Ferromagnet*);
+#endif
 Field evalZeemanEnergyDensity(const Ferromagnet*);
 real zeemanEnergy(const Ferromagnet*);
 

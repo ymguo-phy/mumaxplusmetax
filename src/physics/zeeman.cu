@@ -48,6 +48,26 @@ bool externalFieldAssuredZero(const Ferromagnet* magnet) {
           magnetBiasFieldAssuredZero(magnet));
 }
 
+#ifdef MUMAXPLUS_V06
+// Preserve the summation order in evalEffectiveField. No bias field buffer
+// is needed when all cells see the same world field.
+static __global__ void k_addWorldBias(CuField h, real3 bias) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (h.cellInGrid(i) && h.cellInGeometry(i))
+    h.setVectorInCell(i, h.vectorAt(i) + bias);
+}
+
+void addExternalFieldTo(Field& h, const Ferromagnet* magnet) {
+  if (magnetBiasFieldAssuredZero(magnet) && strayFieldsAssuredZero(magnet)) {
+    const real3 bias = magnet->mumaxWorld()->biasMagneticField;
+    if (!(bias == real3{0, 0, 0}))
+      cudaLaunch(h.grid().ncells(), k_addWorldBias, h.cu(), bias);
+    return;
+  }
+  h += evalExternalField(magnet);
+}
+#endif
+
 Field evalExternalField(const Ferromagnet* magnet) {
   Field h(magnet->system(), 3);
   if (externalFieldAssuredZero(magnet)) {
@@ -58,9 +78,13 @@ Field evalExternalField(const Ferromagnet* magnet) {
   real3 wB_bias = magnet->mumaxWorld()->biasMagneticField;  // bias field on world
   auto& mB_bias = magnet->biasMagneticField;  // bias field on individual magnet
 
+#ifdef MUMAXPLUS_V06
+  h.setUniformValue(wB_bias);
+#else
   h.setUniformComponent(0, wB_bias.x);
   h.setUniformComponent(1, wB_bias.y);
   h.setUniformComponent(2, wB_bias.z);
+#endif
 
   mB_bias.addToField(h);
 

@@ -20,9 +20,13 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
   if (!anisotropyAssuredZero(magnet)) {
     h += evalAnisotropyField(magnet);
   }
+#ifdef MUMAXPLUS_V06
+  addExternalFieldTo(h, magnet);
+#else
   if (!externalFieldAssuredZero(magnet)) {
     h += evalExternalField(magnet);
   }
+#endif
   if (!inhomoDmiAssuredZero(magnet)) {
     h += evalDmiField(magnet);
   }
