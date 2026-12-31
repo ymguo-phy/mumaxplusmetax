@@ -28,9 +28,8 @@ world.bias_magnetic_field = B1  # choose B1 or B2 here
 
 timepoints = np.linspace(0, 1e-9, 1000)
 outputquantities = {
-    "mx": lambda: magnet.magnetization.average()[0],
-    "my": lambda: magnet.magnetization.average()[1],
-    "mz": lambda: magnet.magnetization.average()[2],
+    # One reduction and readback for all three components at a sampling time.
+    "m": lambda: tuple(magnet.magnetization.average()),
     "e_total": magnet.total_energy,
     "e_exchange": magnet.exchange_energy,
     "e_zeeman": magnet.zeeman_energy,
@@ -40,11 +39,12 @@ outputquantities = {
 # --- RUN THE SOLVER ---
 
 output = world.timesolver.solve(timepoints, outputquantities)
+magnetization = np.asarray(output["m"])
 
 # --- PLOT THE OUTPUT DATA ---
 plt.subplot(211)
-for key in ["mx", "my", "mz"]:
-    plt.plot(output["time"], output[key], label=key)
+for key, values in zip(["mx", "my", "mz"], magnetization.T):
+    plt.plot(output["time"], values, label=key)
 plt.legend()
 
 plt.subplot(212)
