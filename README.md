@@ -8,11 +8,13 @@
 
 V11 defers FFT plans until the field is needed, uses one-dimensional plans for rows, and fuses the cropped demagnetizing field into the effective field. V11 defaults to smooth film padding on MetaX. Select `MUMAXPLUS_VARIANT=V11` for the [V10 vs V11 protocol](METAX.md). The [frozen V10 source](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10-frozen) remains available.
 
+[V0.11 中文开发报告（PDF）](reports/v0.11/MuMaxPlus-MetaX-v0.11.pdf) · [LaTeX source](reports/v0.11/MuMaxPlus-MetaX-v0.11.tex) · [C550 and CUDA measurements](test/metax/results/v0.11/)
+
 V10 adds a four-neighbor exchange kernel for uniform ferromagnetic films and fuses the world bias when the summation order permits it. Set `MUMAXPLUS_VARIANT=V10` to opt in. Direct builds still default to BASELINE. The verification script now compares V09 and V10 by default.
 
 [中文开发报告（PDF）](reports/v0.10/MuMaxPlus-MetaX-v0.10.pdf) · [LaTeX source](reports/v0.10/MuMaxPlus-MetaX-v0.10.tex) · [CUDA measurements](test/metax/results/v0.10/) · [V0.9 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.9-frozen)
 
-**Hardware status** — CUDA regression tested on an RTX 5070 Ti. MXMACA 3.11 builds and imports in both precisions. On C550, V09 and V10 completed paired benchmarks with smooth padding, but the large reduction case triggered an mcFFT assertion. V11 adds a separate long-line convolution check.
+**Hardware status** — V11 passed 171 tests per precision and the separate 524,288-point FFT check on a MetaX C550 and an RTX 5070 Ti. On the C550, V11 sped up full steps with demagnetization by 1.53× and 1.60× in FP32 and 1.32× and 1.21× in FP64 on the 512×256 and 513×257 films, respectively. V10 used matching smooth padding for the [paired measurements](test/metax/results/v0.11/timings.csv). Its full C550 suite was excluded because of the earlier mcFFT assertion. MXMACA 3.11 was checked separately for build and import only.
 
 ```bash
 git clone --recurse-submodules https://github.com/ymguo-phy/mumaxplusmetax.git

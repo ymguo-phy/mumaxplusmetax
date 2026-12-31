@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2026-12-31 · V11 mcFFT compatibility and demagnetizing fields
+
+- Preserved [V10 at 6a2c270](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10-frozen). At `211f3ef`, V11 defers FFT plans, uses a 1D plan for single rows and defaults to smooth film padding on MetaX. It also fixes far-field integer overflow and refreshes standalone stray fields after periodic boundary changes.
+- Fused cropping and accumulation for the ferromagnetic effective field. In the [C550 paired runs](test/metax/results/v0.11/timings.csv), full steps on the two films with demagnetization ran 1.53–1.60× faster in FP32 and 1.21–1.32× faster in FP64. The film without demagnetization was essentially unchanged.
+- V11 passed 171 tests per precision and a separate [524,288-point convolution](test/metax/results/v0.11/long-line.csv) on both C550 and RTX 5070 Ti. On C550, V10 was used for build, import and paired timing only. See [reproduction instructions](METAX.md).
+- [Chinese development report](reports/v0.11/MuMaxPlus-MetaX-v0.11.pdf) and [editable LaTeX source](reports/v0.11/MuMaxPlus-MetaX-v0.11.tex). Run XeLaTeX twice in `reports/v0.11/` with the included ElegantBook 4.3 class and assets.
+
 ## 2026-12-31 · V10 uniform film exchange and bias
 
 - At `6546399`, use a four-neighbor stencil only for a single nonperiodic ferromagnetic layer without geometry masks, DMI or material variations. Fuse uniform world bias when no anisotropy, local bias or stray field intervenes. Preserve separate exchange and energy observables.

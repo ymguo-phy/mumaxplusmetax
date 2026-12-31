@@ -1,0 +1,11 @@
+backend,precision,variant,suite,passed,pytest_time_s
+CUDA,SINGLE,V10,metax_tests,146,8.10
+CUDA,SINGLE,V10,upstream_demag_pbc,78,3.31
+CUDA,SINGLE,V11,metax_tests,171,7.87
+CUDA,SINGLE,V11,upstream_demag_pbc,78,1.59
+METAX,SINGLE,V11,metax_tests,171,11.80
+CUDA,DOUBLE,V10,metax_tests,146,8.18
+CUDA,DOUBLE,V10,upstream_demag_pbc,78,3.26
+CUDA,DOUBLE,V11,metax_tests,171,8.02
+CUDA,DOUBLE,V11,upstream_demag_pbc,78,1.59
+METAX,DOUBLE,V11,metax_tests,171,22.12

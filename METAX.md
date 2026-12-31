@@ -4,11 +4,16 @@
 
 ## V0.11 退磁场与 mcFFT
 
+[开发报告（PDF）](reports/v0.11/MuMaxPlus-MetaX-v0.11.pdf) · [LaTeX 源稿](reports/v0.11/MuMaxPlus-MetaX-v0.11.tex) · [C550 与 CUDA 实测数据](test/metax/results/v0.11/) · [回归记录](test/metax/results/v0.11/checks.csv) · [长线误差](test/metax/results/v0.11/long-line.csv)
+
+C550 上 V11 单、双精度各通过 171 项回归，两种精度均完成 524288 点长线 FFT。可在仓库根目录运行 `python -B test/metax/results/v0.11/audit.py`，从已保存的六组对照数据复算中位数、加速比和能量偏差。复算不需要 GPU。
+
 V0.10 的原始提交保留在 [metax-v0.10-frozen](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10-frozen)。同一源码树可显式选用 V10 或 V11。直接构建仍默认 BASELINE，未指定版本的 verify.sh 继续使用 V09 和 V10。
 
 - V11 在创建磁体时检查位移、阶数、填充和变换维数。读取核时才分配实空间张量，首次求场时才创建 FFT 计划。关闭退磁场的归约测试不再进入 mcFFT。
 - V11 在 METAX 上默认使用 smooth，CUDA 保持 compact。auto 对单行卷积使用一维计划，其他单层仍用二维，体网格用三维。smooth 仅作用于单层，每轴最多增加 1/12。环境变量在创建执行器时读取，诊断可显式指定 compact 或强制三维。
 - 远场对角项计算前将坐标转换为双精度，防止整数平方溢出。单层铁磁体走线性填充路径。求有效场时，单铁磁体将逆变换裁剪和累加合并，独立退磁场输出与子晶格共享缓存仍然保留。
+- 独立创建的 StrayField 会在周期边界发生变化后更新退磁核。FFT 与直接求和两条路径均有切换边界的回归测试。
 
 按下方 Linux 步骤准备开发环境和 Python 依赖。使用新的构建目录，单张 C550 上运行以下命令。
 

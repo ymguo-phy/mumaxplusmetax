@@ -1,0 +1,5 @@
+precision,variant,n,fft_length,nonfinite_xx,nonfinite_yy,nonfinite_zz,nonfinite_xy,nonfinite_xz,nonfinite_yz,nonfinite_field_values
+SINGLE,V10,262144,524288,7,7,7,0,0,0,786432
+SINGLE,V11,262144,524288,0,0,0,0,0,0,0
+DOUBLE,V10,262144,524288,7,7,7,0,0,0,786432
+DOUBLE,V11,262144,524288,0,0,0,0,0,0,0
