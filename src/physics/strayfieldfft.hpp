@@ -1,6 +1,9 @@
 #pragma once
 
 #include "mumax_fft.hpp"
+#ifdef MUMAXPLUS_V16
+#include "fftplan16.hpp"
+#endif
 
 #include <memory>
 #include <vector>
@@ -97,6 +100,9 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
   complex* spectrum_ = nullptr;  // three consecutive planes, shared by M and H
 #else
   std::vector<complex*> mfft, hfft;
+#endif
+#ifdef MUMAXPLUS_V16
+  std::shared_ptr<fftplan16::Pair> planPair_;
 #endif
   cufftHandle forwardPlan{};
   cufftHandle backwardPlan{};

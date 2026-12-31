@@ -358,6 +358,10 @@ static T* allocateSpectrum(size_t count) {
   return static_cast<T*>(ptr);
 }
 
+#ifdef MUMAXPLUS_V16
+#include "fftplan16.cuh"
+#endif
+
 #ifdef MUMAXPLUS_V13
 #include "ffttune.cuh"
 #endif
@@ -574,15 +578,29 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
 void StrayFieldFFTExecutor::planTensor(int rank, int* dims, int* packed,
                                        int cells, int ncells) {
   tensor_ = allocateSpectrum<real>(kfft.size() * size_t(ncells));
-  spectrum_ = allocateSpectrum(size_t(3) * ncells);
-  checkCufftResult(cufftPlanMany(&forwardPlan, rank, dims, dims, 1, cells,
-                                packed, 1, ncells, FFT, 3));
-  forwardReady = true;
-  checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
-  checkCufftResult(cufftPlanMany(&backwardPlan, rank, dims, packed, 1, ncells,
-                                dims, 1, cells, IFFT, 3));
-  backwardReady = true;
-  checkCufftResult(cufftSetStream(backwardPlan, getCudaStream()));
+#ifdef MUMAXPLUS_V16
+  planPair_ = fftplan16::acquire(rank, dims, packed, cells, ncells);
+  std::unique_lock<std::mutex> submit;
+  if (planPair_) {
+    // Keep the whole setup on this stream contiguous, including both
+    // kernel batches. Tensor coefficients remain private to this executor.
+    submit = std::unique_lock<std::mutex>(planPair_->submit);
+    forwardPlan = planPair_->forward;
+    backwardPlan = planPair_->backward;
+    spectrum_ = planPair_->spectrum;
+  } else
+#endif
+  {
+    spectrum_ = allocateSpectrum(size_t(3) * ncells);
+    checkCufftResult(cufftPlanMany(&forwardPlan, rank, dims, dims, 1, cells,
+                                  packed, 1, ncells, FFT, 3));
+    forwardReady = true;
+    checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
+    checkCufftResult(cufftPlanMany(&backwardPlan, rank, dims, packed, 1, ncells,
+                                  dims, 1, cells, IFFT, 3));
+    backwardReady = true;
+    checkCufftResult(cufftSetStream(backwardPlan, getCudaStream()));
+  }
 
   // Reuse both the three-plane plan and the steady-state workspace. All
   // operations are ordered on the same stream, including subsequent reuse.
@@ -634,6 +652,13 @@ StrayFieldFFTExecutor::~StrayFieldFFTExecutor() {
 void StrayFieldFFTExecutor::releaseResources() noexcept {
 #ifdef MUMAXPLUS_OPTIMIZED
   synchronizeGpu();
+#endif
+#ifdef MUMAXPLUS_V16
+  if (planPair_) {
+    // The pair owns both handles and the three-plane spectrum.
+    spectrum_ = nullptr;
+    planPair_.reset();
+  }
 #endif
   if (backwardReady)
     cufftDestroy(backwardPlan);
@@ -763,6 +788,13 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   profile.mark();
 #endif
 #ifdef MUMAXPLUS_V04
+#ifdef MUMAXPLUS_V16
+  // Serialize the submissions that use shared scratch. Padding and
+  // cropping use private data and may run reentrant material callbacks.
+  std::unique_lock<std::mutex> submit;
+  if (planPair_)
+    submit = std::unique_lock<std::mutex>(planPair_->submit);
+#endif
   checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
 #else
   for (int comp = 0; comp < 3; comp++)
@@ -811,6 +843,10 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #endif
 #ifdef MUMAXPLUS_V04
   checkCufftResult(ifftExec(backwardPlan, spectrum_, storage.get()));
+#ifdef MUMAXPLUS_V16
+  if (submit.owns_lock())
+    submit.unlock();  // Same-stream ordering, no device synchronization.
+#endif
 #else
   for (int comp = 0; comp < 3; comp++)
     checkCufftResult(ifftExec(backwardPlan, hfft.at(comp), mpad.device_ptr(comp)));

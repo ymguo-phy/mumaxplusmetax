@@ -24,7 +24,7 @@ bool smoothEven(int n) {
   return n == 1;
 }
 
-// Only ordinary 2-D open self convolutions with three batched components.
+// Only ordinary open self convolutions with three batched components.
 // The environment selects the policy at construction, as for fftGrid().
 bool tuneEnabled(Grid src, Grid dst, int order, double eps, double radius) {
   const char* mode = std::getenv("MUMAXPLUS_FFT_TUNE");
@@ -38,6 +38,26 @@ bool tuneEnabled(Grid src, Grid dst, int order, double eps, double radius) {
     throw std::invalid_argument("MUMAXPLUS_FFT_TUNE must be auto or off");
 #endif
   const int3 n = src.size();
+#ifdef MUMAXPLUS_V16
+  if (n.z > 1) {
+    // 2^a 3^b 5^c grids already have a conventional radix decomposition.
+    // In auto mode only trial volumes that contain some other factor.
+    auto regular = [](int a) {
+      for (int f : {2, 3, 5})
+        while (a > 1 && a % f == 0) a /= f;
+      return a == 1;
+    };
+    return !std::getenv("MUMAXPLUS_FFT_PADDING") &&
+           !std::getenv("MUMAXPLUS_FFT_RANK") &&
+           !std::getenv("MUMAXPLUS_FFT_TENSOR") &&
+           !std::getenv("MUMAXPLUS_FFT_VOLUME") &&
+           order == 11 && eps == 5e-10 && radius == -1 && src == dst &&
+           n.x >= 4 && n.y >= 4 && n.z >= 4 &&
+           src.ncells() >= 32768 && src.ncells() <= (1 << 20) &&
+           ((mode && !std::strcmp(mode, "full")) ||
+            !(regular(n.x) && regular(n.y) && regular(n.z)));
+  }
+#endif
   return !std::getenv("MUMAXPLUS_FFT_PADDING") &&
          !std::getenv("MUMAXPLUS_FFT_RANK") &&
          !std::getenv("MUMAXPLUS_FFT_TENSOR") &&
@@ -114,6 +134,19 @@ __global__ void k_check_trial(const real* data, int n, int* invalid) {
   }
 }
 
+#ifdef MUMAXPLUS_V16
+// Trial the actual six-coefficient layout. An identity tensor preserves
+// each of the three independent impulses after a complete round trip.
+__global__ void k_seed_volume_tensor(VolumePair* tensor, int n, int m) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= m) return;
+  const real scale = real(1)/real(n);
+  tensor[i] = VolumePair{scale, scale};
+  tensor[m+i] = VolumePair{0, 0};
+  tensor[2*m+i] = VolumePair{scale, 0};
+}
+#endif
+
 // One live candidate. Do not retain trial shapes in the application pool.
 struct FFTProbe {
   cufftHandle forward{}, backward{};
@@ -126,12 +159,13 @@ struct FFTProbe {
     if (storage) cudaFree(storage);
   }
 
-  double measure(int x, int y, bool fast = false) {
+  double measure(int x, int y, bool fast = false, int depth = 1) {
     int dims[] = {y, x}, packed[] = {y, x/2 + 1};
-    const int n = x*y, m = packed[1]*y;
+    const int n = x*y*depth, m = packed[1]*y*depth;
+    const int coeffs = depth > 1 ? 6 : 4;
     const auto stream = getCudaStream();
     // Place the complex batch first for natural alignment.
-    const size_t bytes = 3*m*sizeof(complex) + (3*n + 4*m)*sizeof(real) + sizeof(int);
+    const size_t bytes = 3*m*sizeof(complex) + (3*n + coeffs*m)*sizeof(real) + sizeof(int);
     auto status = cudaMalloc(&storage, bytes);
     if (status != cudaSuccess) {
 #ifdef MUMAXPLUS_METAX
@@ -144,25 +178,50 @@ struct FFTProbe {
     auto* spectrum = static_cast<complex*>(storage);
     auto* data = reinterpret_cast<real*>(spectrum + 3*m);
     auto* tensor = data + 3*n;
-    auto* invalid = reinterpret_cast<int*>(tensor + 4*m);
-    hasForward = cufftPlanMany(&forward, 2, dims, dims, 1, n, packed, 1, m,
-                               FFT, 3) == CUFFT_SUCCESS;
-    if (!hasForward) return skipRejectedPlan();
-    hasBackward = cufftPlanMany(&backward, 2, dims, packed, 1, m, dims, 1, n,
-                                IFFT, 3) == CUFFT_SUCCESS;
-    if (!hasBackward) return skipRejectedPlan();
-    checkCufftResult(cufftSetStream(forward, stream));
-    checkCufftResult(cufftSetStream(backward, stream));
+    auto* invalid = reinterpret_cast<int*>(tensor + coeffs*m);
+#ifdef MUMAXPLUS_V16
+    std::shared_ptr<fftplan16::Pair> pair;
+    if (depth > 1) {
+      int shape[] = {depth, y, x}, bins[] = {depth, y, x/2+1};
+      pair = fftplan16::acquire(3, shape, bins, n, m, true);
+      if (!pair) return skipRejectedPlan();
+      forward = pair->forward;
+      backward = pair->backward;
+    } else
+#endif
+    {
+      hasForward = cufftPlanMany(&forward, 2, dims, dims, 1, n, packed, 1, m,
+                                 FFT, 3) == CUFFT_SUCCESS;
+      if (!hasForward) return skipRejectedPlan();
+      hasBackward = cufftPlanMany(&backward, 2, dims, packed, 1, m, dims, 1, n,
+                                  IFFT, 3) == CUFFT_SUCCESS;
+      if (!hasBackward) return skipRejectedPlan();
+      checkCufftResult(cufftSetStream(forward, stream));
+      checkCufftResult(cufftSetStream(backward, stream));
+    }
     int bad = 0;
     checkProbe(cudaMemcpyAsync(invalid, &bad, sizeof(int), cudaMemcpyHostToDevice, stream));
     const int blocks = (n + BLOCKDIM - 1) / BLOCKDIM;
     k_seed_trial<<<blocks, BLOCKDIM, 0, stream>>>(data, tensor, n, m);
     checkProbe(cudaPeekAtLastError());
+#ifdef MUMAXPLUS_V16
+    if (depth > 1) {
+      k_seed_volume_tensor<<<(m+BLOCKDIM-1)/BLOCKDIM, BLOCKDIM, 0, stream>>>(
+          reinterpret_cast<VolumePair*>(tensor), n, m);
+      checkProbe(cudaPeekAtLastError());
+    }
+#endif
     auto run = [&](int count) {
       for (int i = 0; i < count; ++i) {
         checkCufftResult(fftExec(forward, data, spectrum));
-        k_apply_tensor<false><<<(m+BLOCKDIM-1)/BLOCKDIM, BLOCKDIM, 0, stream>>>(
-            spectrum, tensor, m);
+#ifdef MUMAXPLUS_V16
+        if (depth > 1)
+          k_apply_volume<<<(m+BLOCKDIM-1)/BLOCKDIM, BLOCKDIM, 0, stream>>>(
+              spectrum, reinterpret_cast<const VolumePair*>(tensor), m);
+        else
+#endif
+          k_apply_tensor<false><<<(m+BLOCKDIM-1)/BLOCKDIM, BLOCKDIM, 0, stream>>>(
+              spectrum, tensor, m);
         checkProbe(cudaPeekAtLastError());
         checkCufftResult(ifftExec(backward, spectrum, data));
       }
@@ -184,7 +243,8 @@ struct FFTProbe {
     checkProbe(cudaStreamSynchronize(stream));
     checkProbe(cudaMemcpy(&bad, invalid, sizeof(int), cudaMemcpyDeviceToHost));
     std::sort(samples.begin(), samples.begin() + groups);
-    return bad ? 0 : samples[groups / 2];
+    // Separate a failed numerical check from a resource/planning rejection.
+    return bad ? -1 : samples[groups / 2];
   }
 };
 
@@ -231,7 +291,14 @@ std::string fftIdentity(int device, int nx, int ny, bool full, std::string& poli
          policy + "|" + std::to_string(nx) + "x" + std::to_string(ny);
 }
 
+#ifdef MUMAXPLUS_V16
+#include "ffttunevolume.cuh"
+#endif
 Grid tunedGrid(Grid base, int3 shape, bool full, const std::string& scope) {
+#ifdef MUMAXPLUS_V16
+  if (shape.z > 1)
+    return tunedVolumeGrid(base, shape, full, scope);
+#endif
 #else
 Grid tunedGrid(Grid base, int3 shape) {
 #endif
@@ -276,6 +343,9 @@ Grid tunedGrid(Grid base, int3 shape) {
 #endif
   for (auto& row : rankings)
     if (row.device == device && row.nx == nx && row.ny == ny
+#ifdef MUMAXPLUS_V16
+        && row.nz == 1
+#endif
 #ifdef MUMAXPLUS_V14
         && row.policy == policy && row.cacheScope == scope
 #endif

@@ -77,7 +77,20 @@ void select(FFTTuningInfo& row) {
       row.trials.begin(), row.trials.end(),
       [](const FFTTrial& a, const FFTTrial& b) { return a.ms < b.ms; });
   const auto& first = row.trials.front();
+#ifdef MUMAXPLUS_V16
+  const double threshold = (row.policy == "fast" || row.policy == "volume-fast") ? 0.95 : 0.97;
+  if (row.nz > 1) {
+    // Compare with the first validated geometry. On mcFFT it may already
+    // include protective padding to avoid a non-smooth compact transform.
+    const auto& winner = best.ms < threshold * first.ms ? best : first;
+    row.x = winner.x;
+    row.y = winner.y;
+    row.z = winner.z;
+    return;
+  }
+#else
   const double threshold = row.policy == "fast" ? 0.95 : 0.97;
+#endif
   if (first.x != row.x || first.y != row.y || best.ms < threshold * first.ms) {
     row.x = best.x;
     row.y = best.y;
@@ -109,7 +122,13 @@ bool load(FFTTuningInfo& row, const std::string& identity, const Grids& grids) {
     std::vector<FFTTrial> trials;
     for (auto grid : grids) {
       FFTTrial t{};
-      if (!(in >> t.x >> t.y >> t.ms) || grid != std::make_pair(t.x, t.y) || !validTime(t.ms))
+      if (!(in >> t.x >> t.y) || grid.first != t.x || grid.second != t.y)
+        return false;
+#ifdef MUMAXPLUS_V16
+      if (row.nz > 1 && (!(in >> t.z) || t.z != grid.depth))
+        return false;
+#endif
+      if (!(in >> t.ms) || !validTime(t.ms))
         return false;
       trials.push_back(t);
     }
@@ -133,8 +152,13 @@ bool save(const FFTTuningInfo& row, const std::string& identity) {
     out.imbue(std::locale::classic());
     out << identity << '\n' << std::setprecision(std::numeric_limits<double>::max_digits10)
         << row.probeMs << '\n';
-    for (const auto& t : row.trials)
-      out << t.x << ' ' << t.y << ' ' << t.ms << '\n';
+    for (const auto& t : row.trials) {
+      out << t.x << ' ' << t.y << ' ';
+#ifdef MUMAXPLUS_V16
+      if (row.nz > 1) out << t.z << ' ';
+#endif
+      out << t.ms << '\n';
+    }
     const std::string content = checksum(out.str()) + "\n" + out.str();
     if (content.size() > maxBytes)
       return false;

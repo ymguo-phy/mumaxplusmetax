@@ -7,6 +7,9 @@
 struct FFTTrial {
   int x, y;
   double ms;
+#ifdef MUMAXPLUS_V16
+  int z = 1;
+#endif
 };
 
 struct FFTTuningInfo {
@@ -18,6 +21,10 @@ struct FFTTuningInfo {
   std::string source = "probe", policy, cacheScope, cacheStatus;
   double probeMs = 0;
   unsigned long long memoryBypasses = 0;
+#ifdef MUMAXPLUS_V16
+  int nz = 1, z = 1;
+  std::string planMode;
+#endif
 #endif
 };
 

@@ -1,4 +1,8 @@
 #include "wrappers.hpp"
+#ifdef MUMAXPLUS_V16
+#include <pybind11/stl.h>
+#include "fftplan16.hpp"
+#endif
 #include "cudastream.hpp"
 #ifdef MUMAXPLUS_V13
 #include "ffttune.hpp"
@@ -61,12 +65,20 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
      "thread that started profiling. Exceeding max_calls raises here.");
 #endif
 #ifdef MUMAXPLUS_V13
+#ifdef MUMAXPLUS_V16
+  m.def("fft_plan_info", &fftPlanInfo,
+        "Shared FFT plan pairs and logical work bytes for the current process.");
+#endif
   m.def("fft_tuning_info", []() {
     py::list records;
     for (const auto& entry : fftTuningInfo()) {
       py::dict record;
       record["shape_xy"] = py::make_tuple(entry.nx, entry.ny);
       record["selected_xy"] = py::make_tuple(entry.x, entry.y);
+#ifdef MUMAXPLUS_V16
+      record["shape_xyz"] = py::make_tuple(entry.nx, entry.ny, entry.nz);
+      record["selected_xyz"] = py::make_tuple(entry.x, entry.y, entry.z);
+#endif
       record["device"] = entry.device;
       record["elapsed_ms"] = entry.elapsedMs;
       record["hits"] = entry.hits;
@@ -81,6 +93,9 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
       for (const auto& t : entry.trials) {
         py::dict trial;
         trial["grid_xy"] = py::make_tuple(t.x, t.y);
+#ifdef MUMAXPLUS_V16
+        trial["grid_xyz"] = py::make_tuple(t.x, t.y, t.z);
+#endif
         trial["ms"] = t.ms;
         trials.append(trial);
       }
