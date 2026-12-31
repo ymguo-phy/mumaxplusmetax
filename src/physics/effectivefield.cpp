@@ -30,9 +30,13 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
   if (!inhomoDmiAssuredZero(magnet)) {
     h += evalDmiField(magnet);
   }
+#ifdef MUMAXPLUS_V08
+  addDemagField(h, magnet);
+#else
   if (!demagFieldAssuredZero(magnet)) {
     h += evalDemagField(magnet);
   }
+#endif
   if (!magnetoelasticAssuredZero(magnet)) {
     h += evalMagnetoelasticField(magnet);
   }

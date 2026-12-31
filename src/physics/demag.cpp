@@ -6,6 +6,10 @@
 #include "field.hpp"
 #include "world.hpp"
 
+#ifdef MUMAXPLUS_V08
+#include "rkstagefield.hpp"
+#endif
+
 bool demagFieldAssuredZero(const Ferromagnet* magnet) {
   return !magnet->enableDemag || magnet->msat.assuredZero();
 }
@@ -17,6 +21,22 @@ Field evalDemagField(const Ferromagnet* magnet) {
     return magnet->hostMagnet()->getStrayField(magnet->hostMagnet())->eval();
   return magnet->getStrayField(magnet)->eval();
 }
+
+#ifdef MUMAXPLUS_V08
+void addDemagField(Field& field, const Ferromagnet* magnet) {
+  if (demagFieldAssuredZero(magnet))
+    return;
+  if (const auto* host = magnet->hostMagnet()) {
+    if (auto* stage = RKStageField::forSolver(host->world()->timesolver())) {
+      // The source is the total magnetization of this specific host. Only
+      // add from a const reference; never give ownership to a sublattice.
+      field += stage->evaluate(*host->getStrayField(host));
+      return;
+    }
+  }
+  field += evalDemagField(magnet);
+}
+#endif
 
 Field evalDemagEnergyDensity(const Ferromagnet* magnet) {
   if (demagFieldAssuredZero(magnet))

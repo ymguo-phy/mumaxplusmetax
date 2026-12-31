@@ -9,6 +9,10 @@ bool demagFieldAssuredZero(const Ferromagnet*);
 
 Field evalDemagField(const Ferromagnet*);
 
+#ifdef MUMAXPLUS_V08
+void addDemagField(Field&, const Ferromagnet*);
+#endif
+
 Field evalDemagEnergyDensity(const Ferromagnet*);
 real evalDemagEnergy(const Ferromagnet*);
 

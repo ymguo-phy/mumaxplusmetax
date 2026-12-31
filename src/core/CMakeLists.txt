@@ -21,6 +21,7 @@ add_library(core STATIC
     reduce.cu
     reduce.hpp
     rkfusion.hpp
+    rkstagefield.hpp
     rungekutta.cpp
     rungekutta.hpp
     scalarquantity.cpp 

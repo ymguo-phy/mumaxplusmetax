@@ -13,6 +13,10 @@
 #include "timesolver.hpp"
 #include "variable.hpp"
 
+#ifdef MUMAXPLUS_V08
+#include "rkstagefield.hpp"
+#endif
+
 #ifdef MUMAXPLUS_V05
 #include <stdexcept>
 #include <typeinfo>
@@ -102,6 +106,11 @@ void RungeKuttaStepper::step() {
       if (stage == nStages() - 1 && !solver_->hasAdaptiveTimeStep() &&
           canReuseEndpoint())
         break;
+#endif
+#ifdef MUMAXPLUS_V08
+      // All variables have reached this stage. Invalidate before the next
+      // stage (even at equal times) and before any rejected-step retry.
+      RKStageField stageField(solver_, solver_->parameterEvaluations_, initialEvaluations);
 #endif
       for (auto& eq : equations)
         eq.setStageK(stage);

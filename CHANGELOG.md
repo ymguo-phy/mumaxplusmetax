@@ -3,6 +3,11 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## V08 · 2026-12-31 · Share host demagnetization within each Runge-Kutta stage
+
+- Reuse only the same host source in the same stage. Discard the field at every stage boundary, including retries. Dynamic parameter evaluations and nested solves invalidate reuse.
+- Compare cached and uncached trajectories, multiple hosts, rejection and time terms in `test/metax/test_demag08.py`.
+
 ## V07 · 2026-12-31 · Use rank-two thin-film FFT plans and bounded optional padding
 
 - Select rank two for a singleton convolution depth. Keep the full tensor for separated sheets. Set MUMAXPLUS_FFT_RANK=3 to compare with rank three.
