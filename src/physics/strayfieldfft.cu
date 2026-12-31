@@ -1,6 +1,9 @@
 #include "mumax_fft.hpp"
 
 #include <array>
+#include <climits>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -61,10 +64,19 @@ __global__ void k_pad(CuField out, CuField in, CuParameter msat) {
     return;
 
   int3 outCoo = outgrid.index2coord(outIdx);
+#ifdef MUMAXPLUS_V07
+  // Padding can extend beyond the representable coordinates of the input.
+  // Check relative coordinates before constructing a linear index.
+  const int3 rel = outCoo - outgrid.origin();
+  const int3 size = ingrid.size();
+  const bool inside = rel.x < size.x && rel.y < size.y && rel.z < size.z;
+  const int inIdx = inside ? rel.x + size.x * (rel.y + size.y * rel.z) : 0;
+  if (inside && in.cellInGeometry(inIdx)) {
+#else
   int3 inCoo = outCoo - outgrid.origin() + ingrid.origin();
   int inIdx = ingrid.coord2index(inCoo);
-
   if (in.cellInGeometry(inCoo)) {
+#endif
     real Ms = msat.valueAt(inIdx);
     for (int c = 0; c < out.ncomp; c++)
       out.setValueInCell(outIdx, c, Ms * in.valueAt(inIdx, c));
@@ -163,6 +175,54 @@ static bool coplanar(Grid grid) {
   return grid.size().z == 1 && grid.origin().z == 0;
 }
 
+#ifdef MUMAXPLUS_V07
+// Enumerate smooth even lengths rather than scanning a potentially huge gap.
+// At most 1/12 extra per axis (less than 18% extra area). Preserve tiny odd
+// lengths and fall back to the compact extent when there is no candidate.
+static int smoothLength(int n) {
+  if (n <= 5)
+    return n;
+  const long long limit = static_cast<long long>(n) + n / 12;
+  long long best = limit + 1;
+  for (long long a = 2; a < best; a *= 2)
+    for (long long b = a; b < best; b *= 3)
+      for (long long c = b; c < best; c *= 5)
+        for (long long d = c; d < best; d *= 7)
+          if (d >= n)
+            best = d;
+  return best <= limit && best <= INT_MAX ? static_cast<int>(best) : n;
+}
+
+static Grid fftGrid(Grid dst, Grid src) {
+  const Grid compact = StrayFieldKernel::kernelGrid(dst, src);
+  const char* mode = std::getenv("MUMAXPLUS_FFT_PADDING");
+  if (!mode || std::strcmp(mode, "compact") == 0)
+    return compact;
+  if (std::strcmp(mode, "smooth") != 0)
+    throw std::invalid_argument("MUMAXPLUS_FFT_PADDING must be compact or smooth");
+  const int3 size = compact.size();
+  if (size.z != 1)
+    return compact;
+  const int x = smoothLength(size.x), y = smoothLength(size.y);
+  const int3 origin = compact.origin();
+  const int dx = x - size.x, dy = y - size.y;
+  if (x > INT_MAX / y || origin.x < INT_MIN + dx || origin.y < INT_MIN + dy)
+    return compact;
+  // k_unpad reads the last dst.size() cells. Shift only the leading margin
+  // to preserve all physical displacements, including for offset layers.
+  return Grid({x, y, 1}, {origin.x - dx, origin.y - dy, origin.z});
+}
+
+static int fftRank(int nz) {
+  const char* mode = std::getenv("MUMAXPLUS_FFT_RANK");
+  if (!mode || std::strcmp(mode, "auto") == 0)
+    return nz == 1 ? 2 : 3;
+  if (std::strcmp(mode, "3") == 0)
+    return 3;
+  throw std::invalid_argument("MUMAXPLUS_FFT_RANK must be auto or 3");
+}
+#endif
+
 static complex* allocateSpectrum(size_t count) {
   void* ptr = nullptr;
   auto status = cudaMalloc(&ptr, count * sizeof(complex));
@@ -178,8 +238,12 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
                                              double eps,
                                              double switchingradius)
     : StrayFieldExecutor(magnet, system),
+#ifdef MUMAXPLUS_V07
+      kernel_(fftGrid(system->grid(), magnet_->grid()),
+#else
       kernel_(system->grid(),
               magnet_->grid(),
+#endif
               magnet->world(),
               order,
               eps,
@@ -194,6 +258,20 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
   int3 size = kernel_.grid().size();
   fftSize = {size.x / 2 + 1, size.y, size.z};
   int ncells = fftSize.x * fftSize.y * fftSize.z;
+#ifdef MUMAXPLUS_V04
+  // The optional singleton z dimension affects transform rank only.
+  // Noncoplanar sheets still need the xz and yz tensor components.
+#ifdef MUMAXPLUS_V07
+  const int rank = fftRank(size.z);
+#else
+  const int rank = 3;
+#endif
+  int fullDims[] = {size.z, size.y, size.x};
+  int fullPacked[] = {size.z, size.y, fftSize.x};
+  int* dims = fullDims + (3 - rank);
+  int* packed = fullPacked + (3 - rank);
+  const int cells = kernel_.grid().ncells();
+#endif
 
   try {
     for (auto& p : kfft)
@@ -206,7 +284,13 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
         p = allocateSpectrum(ncells);
 #endif
     // The real-space tensor has independent planes, even in V04.
-    checkCufftResult(cufftPlan3d(&forwardPlan, size.z, size.y, size.x, FFT));
+#ifdef MUMAXPLUS_V07
+    if (rank == 2)
+      checkCufftResult(cufftPlanMany(&forwardPlan, rank, dims, dims, 1, cells,
+                                    packed, 1, ncells, FFT, 1));
+    else
+#endif
+      checkCufftResult(cufftPlan3d(&forwardPlan, size.z, size.y, size.x, FFT));
     forwardReady = true;
     checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
     for (size_t comp = 0; comp < kfft.size(); ++comp)
@@ -218,14 +302,11 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
     const auto destroyStatus = cufftDestroy(forwardPlan);
     forwardReady = false;
     checkCufftResult(destroyStatus);
-    int dims[] = {size.z, size.y, size.x};
-    int packed[] = {size.z, size.y, fftSize.x};
-    const int cells = kernel_.grid().ncells();
-    checkCufftResult(cufftPlanMany(&forwardPlan, 3, dims, dims, 1, cells,
+    checkCufftResult(cufftPlanMany(&forwardPlan, rank, dims, dims, 1, cells,
                                   packed, 1, ncells, FFT, 3));
     forwardReady = true;
     checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
-    checkCufftResult(cufftPlanMany(&backwardPlan, 3, dims, packed, 1, ncells,
+    checkCufftResult(cufftPlanMany(&backwardPlan, rank, dims, packed, 1, ncells,
                                   dims, 1, cells, IFFT, 3));
 #else
     checkCufftResult(cufftPlan3d(&backwardPlan, size.z, size.y, size.x, IFFT));

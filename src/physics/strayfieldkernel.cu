@@ -171,6 +171,18 @@ Grid StrayFieldKernel::kernelGrid(Grid dst, Grid src) {
   int3 size{extent(src.size().x, dst.size().x), extent(src.size().y, dst.size().y),
             extent(src.size().z, dst.size().z)};
   // Pad at the front so the last cell stays aligned with the destination.
+#ifdef MUMAXPLUS_V07
+  auto start = [](int target, int source, int n, int targetSize) {
+    const long long first = static_cast<long long>(target) - source - (n - targetSize);
+    if (first < INT_MIN || first + n - 1 > INT_MAX)
+      throw std::overflow_error("Stray-field displacement exceeds the FFT index range");
+    return static_cast<int>(first);
+  };
+  int3 origin{start(dst.origin().x, src.origin().x, size.x, dst.size().x),
+              start(dst.origin().y, src.origin().y, size.y, dst.size().y),
+              start(dst.origin().z, src.origin().z, size.z, dst.size().z)};
+#else
   int3 origin = dst.origin() - src.origin() - (size - dst.size());
+#endif
   return Grid(size, origin);
 }

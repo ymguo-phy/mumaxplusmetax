@@ -3,6 +3,12 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## V07 · 2026-12-31 · Use rank-two thin-film FFT plans and bounded optional padding
+
+- Select rank two for a singleton convolution depth. Keep the full tensor for separated sheets. Set MUMAXPLUS_FFT_RANK=3 to compare with rank three.
+- Default to compact padding. MUMAXPLUS_FFT_PADDING=smooth searches for even 2/3/5/7-smooth extents, with at most 1/12 extra per axis. Physical cells stay fixed.
+- Check both policies against direct summation for masks, offsets, periodic images and volumes in `test/metax/test_fft07.py`.
+
 ## V06 · 2026-12-31 · External fields
 
 - Add the uniform world field directly to the effective field at the original summation point. Skip the temporary vector field and its three component fills.
