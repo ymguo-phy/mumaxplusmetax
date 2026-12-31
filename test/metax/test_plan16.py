@@ -8,7 +8,7 @@ import pytest
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V16", "V17"), reason="V16 FFT plans")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V16", "V17", "V18"), reason="V16 FFT plans")
 PLAN = "MUMAXPLUS_FFT_PLAN"
 DOUBLE = mx.FP_PRECISION == "DOUBLE"
 TOL = 1e-11 if DOUBLE else 2e-5

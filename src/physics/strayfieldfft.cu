@@ -673,6 +673,10 @@ void StrayFieldFFTExecutor::releaseResources() noexcept {
 #ifdef MUMAXPLUS_OPTIMIZED
   synchronizeGpu();
 #endif
+#ifdef MUMAXPLUS_V18
+  // Inner plans may refer to the native pair's area.
+  split_.reset();
+#endif
 #ifdef MUMAXPLUS_V16
   if (planPair_) {
     // The pair owns both handles and the three-plane spectrum.

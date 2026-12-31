@@ -12,6 +12,10 @@ struct Info {
   int innerBatch = 3, outerBatch = 0;
   size_t extraBytes = 0, poolExtraBytes = 0;
   bool reused = false;
+#ifdef MUMAXPLUS_V18
+  bool sharedWorkspace = false;
+  size_t innerWorkspaceBytes = 0;
+#endif
   double probeMs = 0;
   std::map<std::string,double> trials;
 };

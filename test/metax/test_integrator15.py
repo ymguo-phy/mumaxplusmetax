@@ -4,7 +4,7 @@ import pytest
 
 import mumaxplus as mx
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V15", "V16", "V17"), reason="V15 volume integrator")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V15", "V16", "V17", "V18"), reason="V15 volume integrator")
 CELL = (2.3e-9, 3.7e-9, 1.6e-9)
 A, MS = 13e-12, 8e5
 TOL = 5e-6 if mx.FP_PRECISION == "SINGLE" else 3e-13

@@ -7,7 +7,7 @@ import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V17", reason="V17 split FFT")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V17", "V18"), reason="V17 split FFT")
 SPLIT = "MUMAXPLUS_FFT_SPLIT"
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 # 13 complex bins per row, 260 per plane. These leave partial tiles and
@@ -66,7 +66,7 @@ def decision(mode, size):
         "fused": (3*planes, 0, 0),
     }
     if chosen == "fused":
-        assert fz == 16
+        assert fz in ((16, 24, 32) if mx.GPU_VARIANT == 'V18' else (16,))
     assert (row["inner_batch"], row["outer_batch"], row["extra_bytes"]) == expected[chosen]
     capacity = 3*2*fy*fz*real_bytes if mode == "tiled" else 0
     if mode == "auto" and int(np.prod(size)) >= 32768:

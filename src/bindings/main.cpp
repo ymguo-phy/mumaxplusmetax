@@ -83,6 +83,10 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
     out["probe_ms"] = i.probeMs;
     out["pool_extra_bytes"] = i.poolExtraBytes;
     out["reused"] = i.reused;
+#ifdef MUMAXPLUS_V18
+    out["shared_workspace"] = i.sharedWorkspace;
+    out["inner_workspace_bytes"] = i.innerWorkspaceBytes;
+#endif
     out["trials_us"] = i.trials;
     return out;
   }, "Last packed demag planning decision on this thread. Trial costs in us.");

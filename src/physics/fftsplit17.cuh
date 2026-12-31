@@ -3,6 +3,9 @@
 // Included once by strayfieldfft.cu. The final transform axis is z in a
 // volume or y in a film. The native plans still construct the real tensor.
 #include "fftfused17.cuh"
+#ifdef MUMAXPLUS_V18
+#include "fftfused18.cuh"
+#endif
 
 namespace fftsplit17 {
 namespace {
@@ -69,6 +72,14 @@ void multiply(bool volume, complex* data, const VolumePair* k, int n) {
   else cudaLaunch(n, k_apply_sheet, data, k, n);
 }
 
+bool supportsFusion(int z) {
+#ifdef MUMAXPLUS_V18
+  return z == 8 || z == 12 || z == 16;
+#else
+  return z == 8;
+#endif
+}
+
 struct Handle {
   cufftHandle value{};
   bool live = false;
@@ -76,6 +87,31 @@ struct Handle {
   Handle(const Handle&) = delete;
   Handle& operator=(const Handle&) = delete;
   ~Handle() { if (live) cufftDestroy(value); }
+
+#ifdef MUMAXPLUS_V18
+  // The pair already checked the optional planner symbols. Its submit lock
+  // and stream serialize the native, probe and split transforms.
+  bool borrow(fftplan16::Pair& owner, int rank, int* d, int* in, int id,
+              int* out, int od, cufftType kind, int batch, size_t& bytes) {
+#ifdef MUMAXPLUS_METAX
+    const auto create = mcfftCreate;
+    const auto autoAllocate = mcfftSetAutoAllocation;
+    const auto build = mcfftMakePlanMany;
+    const auto setArea = mcfftSetWorkArea;
+#else
+    const auto create = cufftCreate;
+    const auto autoAllocate = cufftSetAutoAllocation;
+    const auto build = cufftMakePlanMany;
+    const auto setArea = cufftSetWorkArea;
+#endif
+    live = create(&value) == CUFFT_SUCCESS;
+    return live && autoAllocate(value, 0) == CUFFT_SUCCESS &&
+           build(value, rank, d, in, 1, id, out, 1, od, kind, batch, &bytes) == CUFFT_SUCCESS &&
+           bytes <= std::max(owner.forwardBytes, owner.backwardBytes) &&
+           (!bytes || (owner.workspace && setArea(value, owner.workspace) == CUFFT_SUCCESS)) &&
+           cufftSetStream(value, getCudaStream()) == CUFFT_SUCCESS;
+  }
+#endif
 
   bool make(int rank, int* d, int* in, int is, int id, int* out, int os, int od,
             cufftType kind, int batch) {
@@ -101,11 +137,26 @@ struct Plan {
         n(length*bins), cells(length*plane/2), parts(tiled || fused ? 1 : 3),
         innerBatch(3*length/2/parts), outerBatch(fused ? 0 : 3*bins/parts) {}
 
-  bool init(int3 p) {
+#ifdef MUMAXPLUS_V18
+  bool sharedWorkspace = false;
+  size_t innerBytes = 0;
+#endif
+
+  bool init(int3 p, fftplan16::Pair* owner = nullptr) {
     int dims[] = {p.y, p.x}, freq[] = {p.y, p.x/2+1};
     const int rank = volume ? 2 : 1;
     int* d = dims + 2 - rank;
     int* f = freq + 2 - rank;
+#ifdef MUMAXPLUS_V18
+    if (owner) {
+      size_t a = 0, b = 0;
+      if (!forward.borrow(*owner, rank, d, d, plane, f, bins, FFT, innerBatch, a) ||
+          !backward.borrow(*owner, rank, d, f, bins, d, plane, IFFT, innerBatch, b))
+        return false;
+      innerBytes = std::max(a,b);
+      sharedWorkspace = innerBytes > 0;
+    } else
+#endif
     if (!forward.make(rank, d, d, 1, plane, f, 1, bins, FFT, innerBatch) ||
         !backward.make(rank, d, f, 1, bins, d, 1, plane, IFFT, innerBatch))
       return false;
@@ -138,8 +189,14 @@ struct Plan {
         checked(exec(outer.value, work+c*n, work+c*n, -1));
     if (profile) profile->mark();
 
-    if (fused) fused16(work, matrix, bins);
-    else multiply(volume, work, matrix, n);
+    if (fused) {
+#ifdef MUMAXPLUS_V18
+      if (length == 24) fused24(work, matrix, bins);
+      else if (length == 32) fused32(work, matrix, bins);
+      else
+#endif
+        fused16(work, matrix, bins);
+    } else multiply(volume, work, matrix, n);
     if (profile) profile->mark();
 
     if (!fused)
@@ -181,8 +238,18 @@ bool regular(int size) {
   return size == 1;
 }
 
-std::shared_ptr<Plan> make(const std::string& mode, int3 p) {
+std::shared_ptr<Plan> make(const std::string& mode, int3 p, fftplan16::Pair* pair) {
   auto plan = std::make_shared<Plan>(mode, p);
+#ifdef MUMAXPLUS_V18
+  // Reuse only the existing area. A larger requirement or an unsupported
+  // planner drops both handles and retries with normal library allocation.
+  if (pair && pair->manual) {
+    if (plan->init(p, pair)) return plan;
+    plan.reset();
+    skipRejectedPlan();
+    plan = std::make_shared<Plan>(mode, p);
+  }
+#endif
   if (plan->init(p)) return plan;
   plan.reset();
   skipRejectedPlan();
@@ -231,7 +298,7 @@ bool eligible(int3 s, int3 p, bool supported, const std::string& mode) {
   return !(mode == "native" || !supported || s.x < 4 || s.y < 4 ||
       (volume && (s.z < 4 || s.z > 32)) || s.x > 2048 || s.y > 1024 ||
       count > 262144 || (automatic && count < 32768) ||
-      (mode == "fused" && s.z != 8) || p.x != 2*s.x || p.y != 2*s.y ||
+      (mode == "fused" && !supportsFusion(s.z)) || p.x != 2*s.x || p.y != 2*s.y ||
       p.z != (volume ? 2*s.z : 1) || !regular(s.x) || !regular(s.y) || !regular(s.z));
 }
 
@@ -281,10 +348,14 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
         return cached;
       }
     }
-    return make(name, p);
+    return make(name, p, pair);
   };
   auto activate = [&](std::shared_ptr<Plan> plan) {
     info.poolExtraBytes = (capacityReals - 3*cells)*sizeof(real);
+#ifdef MUMAXPLUS_V18
+    info.sharedWorkspace = plan && plan->sharedWorkspace;
+    info.innerWorkspaceBytes = plan ? plan->innerBytes : 0;
+#endif
     if (!plan) info.reused = false;
     if (!plan) {
       if (info.selected != "native") {
@@ -345,8 +416,8 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
   else native();
 
   for (const std::string name : {"fused", "tiled", "strided"}) {
-    if ((!automatic && mode != name) || (name == "fused" && s.z != 8)) continue;
-    auto candidate = automatic ? make(name, p) : acquire(name);
+    if ((!automatic && mode != name) || (name == "fused" && !supportsFusion(s.z))) continue;
+    auto candidate = automatic ? make(name, p, pair) : acquire(name);
     if (!candidate) continue;
     if (candidate->tiled)
       transpose(transposed, static_cast<const VolumePair*>(k), bins, length, length, bins, pairs);
