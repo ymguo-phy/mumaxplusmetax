@@ -8,9 +8,17 @@ MUMAXPLUS_NEWELL_FN real calcAsymptoticNxx(int3 idx, real3 cellsize, int order) 
   double hx2 = cellsize.x * cellsize.x;
   double hy2 = cellsize.y * cellsize.y;
   double hz2 = cellsize.z * cellsize.z;
+#ifdef MUMAXPLUS_V11
+  // Promote before squaring. At 65536 cells, a 32-bit product may wrap
+  // to zero, poisoning the entire convolution with a singular term.
+  double x2 = static_cast<double>(idx.x) * idx.x * hx2;
+  double y2 = static_cast<double>(idx.y) * idx.y * hy2;
+  double z2 = static_cast<double>(idx.z) * idx.z * hz2;
+#else
   double x2 = idx.x * idx.x * hx2;
   double y2 = idx.y * idx.y * hy2;
   double z2 = idx.z * idx.z * hz2;
+#endif
 
   double R = sqrt(x2 + y2 + z2);
 

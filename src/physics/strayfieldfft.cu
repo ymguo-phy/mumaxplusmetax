@@ -54,6 +54,56 @@ __CUDAOP__ complex prod(complex a, complex b) {
 #endif
 }
 
+#ifdef MUMAXPLUS_V11
+// Thin films: only one quotient, no origin arithmetic or z division.
+// Use the contiguous three-plane layout expected by the batched R2C plan.
+__global__ void k_pad_film(real* dst, int width, int cells, CuField src,
+                           CuParameter msat) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= cells)
+    return;
+  const int y = i / width, x = i - y * width;
+  const int3 s = src.system.grid.size();
+  real3 m{0, 0, 0};
+  if (x < s.x && y < s.y) {
+    const int j = y * s.x + x;
+    if (src.cellInGeometry(j)) {
+      const real ms = msat.valueAt(j);
+      const real3 u = src.vectorAt(j);
+      m = {ms * u.x, ms * u.y, ms * u.z};
+    }
+  }
+  dst[i] = m.x;
+  dst[size_t(cells) + i] = m.y;
+  dst[size_t(2) * cells + i] = m.z;
+}
+
+// Crop the trailing destination block, optionally adding directly to Heff.
+// For accumulation, never write outside the geometry (same as k_addFields).
+template <bool Add>
+__global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (!out.cellInGrid(i))
+    return;
+  if (!out.cellInGeometry(i)) {
+    if (!Add)
+      out.setVectorInCell(i, real3{0, 0, 0});
+    return;
+  }
+  const int3 s = out.system.grid.size();
+  const int row = i / s.x;
+  const int z = s.z == 1 ? 0 : row / s.y;
+  const int y = row - z * s.y;
+  const int x = i - row * s.x;
+  const int j = (x + (p.x - s.x)) + p.x *
+      ((y + (p.y - s.y)) + p.y * (z + (p.z - s.z)));
+  for (int c = 0; c < 3; ++c) {
+    const real v = src[size_t(c) * cells + j];
+    out.setValueInCell(i, c, Add ? out.valueAt(i, c) + v : v);
+  }
+}
+#endif
+
 __global__ void k_pad(CuField out, CuField in, CuParameter msat) {
   int outIdx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -196,6 +246,12 @@ static int smoothLength(int n) {
 static Grid fftGrid(Grid dst, Grid src) {
   const Grid compact = StrayFieldKernel::kernelGrid(dst, src);
   const char* mode = std::getenv("MUMAXPLUS_FFT_PADDING");
+#if defined(MUMAXPLUS_V11) && defined(MUMAXPLUS_METAX)
+  // Avoid Bluestein plans on the affected mcFFT versions. Explicit compact
+  // remains available for diagnostics, and CUDA keeps its original default.
+  if (!mode)
+    mode = "smooth";
+#endif
   if (!mode || std::strcmp(mode, "compact") == 0)
     return compact;
   if (std::strcmp(mode, "smooth") != 0)
@@ -213,10 +269,16 @@ static Grid fftGrid(Grid dst, Grid src) {
   return Grid({x, y, 1}, {origin.x - dx, origin.y - dy, origin.z});
 }
 
-static int fftRank(int nz) {
+static int fftRank(int3 size) {
   const char* mode = std::getenv("MUMAXPLUS_FFT_RANK");
-  if (!mode || std::strcmp(mode, "auto") == 0)
-    return nz == 1 ? 2 : 3;
+  if (!mode || std::strcmp(mode, "auto") == 0) {
+#ifdef MUMAXPLUS_V11
+    // Drop leading singleton axes, preserving the packed x axis.
+    if (size.z == 1 && size.y == 1)
+      return 1;
+#endif
+    return size.z == 1 ? 2 : 3;
+  }
   if (std::strcmp(mode, "3") == 0)
     return 3;
   throw std::invalid_argument("MUMAXPLUS_FFT_RANK must be auto or 3");
@@ -232,6 +294,62 @@ static complex* allocateSpectrum(size_t count) {
   return static_cast<complex*>(ptr);
 }
 
+#ifdef MUMAXPLUS_V11
+namespace {
+// Freeze policy and validate geometry at construction. Allocation is deferred:
+// an exchange-only magnet must never enter the vendor FFT planner. The kernel
+// can also be inspected without constructing plans or allocating spectra.
+class DeferredFFT final : public StrayFieldExecutor {
+ public:
+  DeferredFFT(const Magnet* source, std::shared_ptr<const System> dest,
+              int order, double eps, double radius)
+      : StrayFieldExecutor(source, dest),
+        grid_(fftGrid(dest->grid(), source->grid())),
+        rank_(fftRank(grid_.size())),
+        order_(order), eps_(eps), radius_(radius) {
+    if (order < 3 || order > 12)
+      throw std::invalid_argument("The order should be between 3 and 12.");
+  }
+
+  Method method() const override { return METHOD_FFT; }
+  int order() const override { return order_; }
+  double eps() const override { return eps_; }
+  double switchingradius() const override { return radius_; }
+  const StrayFieldKernel& kernel() const override {
+    if (!kernel_)
+      kernel_ = std::make_unique<StrayFieldKernel>(
+          grid_, magnet_->world(), order_, eps_, radius_);
+    return *kernel_;
+  }
+  Field exec() const override { return planned().exec(); }
+  void accumulate(Field& out) const override { planned().accumulate(out); }
+
+ private:
+  const StrayFieldFFTExecutor& planned() const {
+    if (!plans_)
+      plans_ = std::make_unique<StrayFieldFFTExecutor>(magnet_, system_,
+                                                       kernel(), rank_);
+    return *plans_;
+  }
+  const Grid grid_;
+  const int rank_, order_;
+  const double eps_, radius_;
+  mutable std::unique_ptr<StrayFieldKernel> kernel_;
+  mutable std::unique_ptr<StrayFieldFFTExecutor> plans_;
+};
+}  // namespace
+
+std::unique_ptr<StrayFieldExecutor> makeDeferredFFT(
+    const Magnet* source, std::shared_ptr<const System> dest, int order,
+    double eps, double radius) {
+  return std::make_unique<DeferredFFT>(source, dest, order, eps, radius);
+}
+
+StrayFieldFFTExecutor::StrayFieldFFTExecutor(
+    const Magnet* magnet, std::shared_ptr<const System> system,
+    const StrayFieldKernel& kernel, int rank)
+    : StrayFieldExecutor(magnet, system), kernel_(kernel),
+#else
 StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
                                              std::shared_ptr<const System> system,
                                              int order,
@@ -248,6 +366,7 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
               order,
               eps,
               switchingradius),
+#endif
 #ifdef MUMAXPLUS_V04
       kfft(coplanar(kernel_.grid()) ? 4 : 6) {
 #else
@@ -261,10 +380,12 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
 #ifdef MUMAXPLUS_V04
   // The optional singleton z dimension affects transform rank only.
   // Noncoplanar sheets still need the xz and yz tensor components.
+#ifndef MUMAXPLUS_V11
 #ifdef MUMAXPLUS_V07
-  const int rank = fftRank(size.z);
+  const int rank = fftRank(size);
 #else
   const int rank = 3;
+#endif
 #endif
   int fullDims[] = {size.z, size.y, size.x};
   int fullPacked[] = {size.z, size.y, fftSize.x};
@@ -285,7 +406,7 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
 #endif
     // The real-space tensor has independent planes, even in V04.
 #ifdef MUMAXPLUS_V07
-    if (rank == 2)
+    if (rank < 3)
       checkCufftResult(cufftPlanMany(&forwardPlan, rank, dims, dims, 1, cells,
                                     packed, 1, ncells, FFT, 1));
     else
@@ -346,6 +467,18 @@ void StrayFieldFFTExecutor::releaseResources() noexcept {
 }
 
 Field StrayFieldFFTExecutor::exec() const {
+#ifdef MUMAXPLUS_V11
+  Field out(system_, 3);
+  transform(out, false);
+  return out;
+}
+
+void StrayFieldFFTExecutor::accumulate(Field& out) const {
+  transform(out, true);
+}
+
+void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
+#endif
   const int ncells = fftSize.x * fftSize.y * fftSize.z;
   const int cells = kernel_.grid().ncells();
 #ifdef MUMAXPLUS_V04
@@ -363,7 +496,13 @@ Field StrayFieldFFTExecutor::exec() const {
   if (const Ferromagnet* mag = magnet_->asFM()) {
     auto m = mag->magnetization()->field().cu();
     auto ms = mag->msat.cu();
-    cudaLaunch(cells, k_pad, padded, m, ms);
+#ifdef MUMAXPLUS_V11
+    if (fftSize.z == 1)
+      cudaLaunch(cells, k_pad_film, storage.get(), kernel_.grid().size().x,
+                 cells, m, ms);
+    else
+#endif
+      cudaLaunch(cells, k_pad, padded, m, ms);
   } else {
     auto hostmag = evalHMFullMag(magnet_->asHost());
     auto ms = Parameter(magnet_->system(), 1.0);
@@ -397,8 +536,17 @@ Field StrayFieldFFTExecutor::exec() const {
     checkCufftResult(ifftExec(backwardPlan, hfft.at(comp), mpad.device_ptr(comp)));
 #endif
 
-  // unpad
+#ifdef MUMAXPLUS_V11
+  const int n = out.grid().ncells();
+  const int3 shape = kernel_.grid().size();
+  const real* result = storage.get();
+  if (add)
+    cudaLaunch(n, k_crop_field<true>, out.cu(), result, shape, cells);
+  else
+    cudaLaunch(n, k_crop_field<false>, out.cu(), result, shape, cells);
+#else
   Field h(system_, 3);
   cudaLaunch(h.grid().ncells(), k_unpad, h.cu(), padded);
   return h;
+#endif
 }

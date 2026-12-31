@@ -13,6 +13,11 @@ class Field;
 class System;
 class Magnet;
 
+#ifdef MUMAXPLUS_V11
+std::unique_ptr<StrayFieldExecutor> makeDeferredFFT(
+    const Magnet*, std::shared_ptr<const System>, int, double, double);
+#endif
+
 /** A StraFieldFFTExecutor uses the FFT method to compute stray fields. */
 class StrayFieldFFTExecutor : public StrayFieldExecutor {
  public:
@@ -22,11 +27,17 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
    * @param magnet the source of the stray field
    * @param system the system in which to compute the stray field
    */
+#ifdef MUMAXPLUS_V11
+  StrayFieldFFTExecutor(const Magnet*, std::shared_ptr<const System>,
+                        const StrayFieldKernel&, int rank);
+  void accumulate(Field& out) const override;
+#else
   StrayFieldFFTExecutor(const Magnet* magnet,
                         std::shared_ptr<const System> system,
                         int order,
                         double eps,
                         double switchingradius);
+#endif
 
   /** Destruct the executor. */
   ~StrayFieldFFTExecutor();
@@ -52,7 +63,13 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
 
  private:
   void releaseResources() noexcept;
+#ifdef MUMAXPLUS_V11
+  void transform(Field& out, bool add) const;
+  // Owned by the enclosing deferred executor, outlives these plans.
+  const StrayFieldKernel& kernel_;
+#else
   StrayFieldKernel kernel_;
+#endif
   int3 fftSize;
   std::vector<complex*> kfft;
 #ifdef MUMAXPLUS_V04

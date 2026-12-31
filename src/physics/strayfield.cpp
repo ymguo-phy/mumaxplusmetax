@@ -22,14 +22,13 @@ std::unique_ptr<StrayFieldExecutor> StrayFieldExecutor::create(
     double switchingradius) {
   switch (method) {
     case StrayFieldExecutor::METHOD_AUTO:
-      // TODO: make smart choice (dependent on the
-      // grid sizes) when choosing between fft or
-      // brute method. For now, we choose fft method
-      return std::make_unique<StrayFieldFFTExecutor>(magnet, system, order, eps,
-                                                     switchingradius);
     case StrayFieldExecutor::METHOD_FFT:
+#ifdef MUMAXPLUS_V11
+      return makeDeferredFFT(magnet, system, order, eps, switchingradius);
+#else
       return std::make_unique<StrayFieldFFTExecutor>(magnet, system, order, eps,
                                                      switchingradius);
+#endif
     case StrayFieldExecutor::METHOD_BRUTE:
       return std::make_unique<StrayFieldBruteExecutor>(magnet, system, order, eps,
                                                        switchingradius);
@@ -116,6 +115,19 @@ int StrayField::ncomp() const {
 std::shared_ptr<const System> StrayField::system() const {
   return system_;
 }
+
+#ifdef MUMAXPLUS_V11
+void StrayFieldExecutor::accumulate(Field& out) const {
+  out += exec();
+}
+
+void StrayField::accumulate(Field& out) const {
+  if (out.system() != system_ || out.ncomp() != 3)
+    throw std::invalid_argument("Incompatible destination for stray field");
+  if (!assuredZero())
+    executor_->accumulate(out);
+}
+#endif
 
 Field StrayField::eval() const {
   if (assuredZero()) {

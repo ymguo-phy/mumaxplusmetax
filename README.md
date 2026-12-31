@@ -6,19 +6,21 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
+V11 defers FFT plans until the field is needed, uses one-dimensional plans for rows, and fuses the cropped demagnetizing field into the effective field. V11 defaults to smooth film padding on MetaX. Select `MUMAXPLUS_VARIANT=V11` for the [V10 vs V11 protocol](METAX.md). The [frozen V10 source](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10-frozen) remains available.
+
 V10 adds a four-neighbor exchange kernel for uniform ferromagnetic films and fuses the world bias when the summation order permits it. Set `MUMAXPLUS_VARIANT=V10` to opt in. Direct builds still default to BASELINE. The verification script now compares V09 and V10 by default.
 
 [中文开发报告（PDF）](reports/v0.10/MuMaxPlus-MetaX-v0.10.pdf) · [LaTeX source](reports/v0.10/MuMaxPlus-MetaX-v0.10.tex) · [CUDA measurements](test/metax/results/v0.10/) · [V0.9 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.9-frozen)
 
-**Hardware status** — CUDA regression tested on an RTX 5070 Ti. MXMACA 3.11 builds and imports in both precisions. A C500/C550 execution result is still pending.
+**Hardware status** — CUDA regression tested on an RTX 5070 Ti. MXMACA 3.11 builds and imports in both precisions. On C550, V09 and V10 completed paired benchmarks with smooth padding, but the large reduction case triggered an mcFFT assertion. V11 adds a separate long-line convolution check.
 
 ```bash
 git clone --recurse-submodules https://github.com/ymguo-phy/mumaxplusmetax.git
 cd mumaxplusmetax
 # Linux, full MXMACA SDK, C++17, CMake >= 3.24, Make or Ninja
-MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V10 bash test/metax/check.sh probe
+MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V11 bash test/metax/check.sh probe
 # With the Python and SDK dependencies listed in METAX.md
-MUMAXPLUS_BACKEND=METAX bash test/metax/verify.sh
+MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V11 bash test/metax/verify.sh
 ```
 
 ## Upstream project

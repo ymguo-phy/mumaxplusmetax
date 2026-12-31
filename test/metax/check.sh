@@ -13,11 +13,11 @@ case "$stage" in
   *) echo "Expected host, probe, compile, full, compare, compare04 or compare05" >&2; exit 2 ;;
 esac
 case "$variant" in
-  BASELINE|V03|V04|V05|V06|V07|V08|V09|V10) ;;
-  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03, V04, V05, V06, V07, V08, V09 or V10" >&2; exit 2 ;;
+  BASELINE|V03|V04|V05|V06|V07|V08|V09|V10|V11) ;;
+  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03, V04, V05, V06, V07, V08, V09, V10 or V11" >&2; exit 2 ;;
 esac
 if [[ "$stage" == host ]]; then
-  cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+  cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DMUMAXPLUS_VARIANT="$variant" -DCMAKE_BUILD_TYPE=Release
   cmake --build "$root/host" --parallel "$jobs"
   ctest --test-dir "$root/host" -V
   exit 0
@@ -123,10 +123,14 @@ if [[ "$stage" == compile ]]; then
   echo "Compile and import checks passed. GPU execution was not tested."
   exit 0
 fi
+extra_tests=()
+if [[ "$variant" == V11 ]]; then
+  extra_tests+=(test/metax/test_fft11.py)
+fi
 "$py" -m pytest -qs test/metax/test_physics.py test/metax/reduction_test.py test/metax/test_v03.py \
   test/test_gamma.py test/test_strayfield.py test/metax/test_fft04.py test/metax/test_rk04.py \
   test/metax/test_rk05.py test/metax/test_bias06.py \
   test/metax/test_fft07.py \
   test/metax/test_demag08.py \
   test/metax/test_reduce09.py \
-  test/metax/test_exchange10.py
+  test/metax/test_exchange10.py "${extra_tests[@]}"

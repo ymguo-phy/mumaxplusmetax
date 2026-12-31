@@ -2,6 +2,34 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.11 退磁场与 mcFFT
+
+V0.10 的原始提交保留在 [metax-v0.10-frozen](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10-frozen)。同一源码树可显式选用 V10 或 V11。直接构建仍默认 BASELINE，未指定版本的 verify.sh 继续使用 V09 和 V10。
+
+- V11 在创建磁体时检查位移、阶数、填充和变换维数。读取核时才分配实空间张量，首次求场时才创建 FFT 计划。关闭退磁场的归约测试不再进入 mcFFT。
+- V11 在 METAX 上默认使用 smooth，CUDA 保持 compact。auto 对单行卷积使用一维计划，其他单层仍用二维，体网格用三维。smooth 仅作用于单层，每轴最多增加 1/12。环境变量在创建执行器时读取，诊断可显式指定 compact 或强制三维。
+- 远场对角项计算前将坐标转换为双精度，防止整数平方溢出。单层铁磁体走线性填充路径。求有效场时，单铁磁体将逆变换裁剪和累加合并，独立退磁场输出与子晶格共享缓存仍然保留。
+
+按下方 Linux 步骤准备开发环境和 Python 依赖。使用新的构建目录，单张 C550 上运行以下命令。
+
+```bash
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V11
+export MUMAXPLUS_BUILD_ROOT="$PWD/build/check-v11"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK
+bash test/metax/verify.sh
+```
+
+V10 在 C550 的长线归约用例曾触发库内断言，因此 V11 模式的 METAX 对照仅编译并导入 V10，使用 smooth 运行同卡基准。V11 执行完整回归并检查实际 FFT 网格一致。CUDA 对两版都执行完整回归。四项新增测量在 512×256 与 513×257 薄膜上记录独立退磁场及含退磁的有效场，预热 8 次，每个样本同步计时 32 次求值。关闭退磁的归约通过并不证明大规模 FFT 可用。以下命令让两个端点各产生一次真实的长线退磁卷积，使用独立进程隔离库内断言。
+
+```bash
+for fp in SINGLE DOUBLE; do
+  MUMAXPLUS_FP_PRECISION="$fp" \
+  PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/V11/$fp/src/bindings:$PWD" \
+    "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+done
+```
+
 ## V0.6 至 V0.10 设备验证
 
 [阅读 V0.10 开发报告](reports/v0.10/MuMaxPlus-MetaX-v0.10.pdf) · [LaTeX 源稿](reports/v0.10/MuMaxPlus-MetaX-v0.10.tex) · [测试数据](test/metax/results/v0.10/)
@@ -32,11 +60,11 @@ bash test/metax/verify.sh
 
 `verify.sh` 默认在指定后端构建 V09 和 V10，按精度执行回归测试，再启动独立进程交替测试。指定 V06 至 V09 时仍与 V05 对照。每次在 `build/check/verify-<后端>-<随机串>/` 中新建日志和 JSON。通过 `MUMAXPLUS_VERIFY_PRECISIONS=SINGLE` 可只跑单精度。指定 `MUMAXPLUS_EXPECT_DEVICE=C550` 后，若运行时设备名称不包含 C550，对照程序会停止。比较进程使用 Python 隔离模式，请在虚拟环境中安装依赖。默认各跑两轮，每轮七次，可用 `MUMAXPLUS_ROUNDS` 和 `MUMAXPLUS_REPEATS` 调整。结果应以实际设备名称、测试退出码和对应精度的 JSON 为准。只有探针通过时仍需验证完整求解器。
 
-V10 额外使用 1024×512 的无退磁铁磁薄膜测量交换场、有效场和整步。两个场算子各预热 8 次，每个计时样本在两次同步之间连续调用 32 次，报告每次求值的平均时间。场值回读在计时区间外。复现本轮采样量时，设置 `MUMAXPLUS_ROUNDS=6` 和 `MUMAXPLUS_REPEATS=11`。本轮在 RTX 5070 Ti 上测量，沐曦设备仍待验证。
+V10 额外使用 1024×512 的无退磁铁磁薄膜测量交换场、有效场和整步。两个场算子各预热 8 次，每个计时样本在两次同步之间连续调用 32 次，报告每次求值的平均时间。场值回读在计时区间外。复现本轮采样量时，设置 `MUMAXPLUS_ROUNDS=6` 和 `MUMAXPLUS_REPEATS=11`。原报告在 RTX 5070 Ti 上测量。后续 C550 实测通过了 smooth 同卡对照，完整回归在大网格处遇到 mcFFT 断言。
 
 其余五组确定性算例包含 128×64 均匀偏置场、512×256 和 513×257 薄膜、双子晶格和三子晶格。固定步每次前进 10 fs，计时前后同步，逐格回读及总能量求值在计时区间外。另用 Heun 检验拒步回滚。单精度磁化绝对误差、能量相对峰值误差、接受时间相对误差上限均为 2e-5，双精度为 1e-11。比例为基准版中位耗时除以候选版中位耗时。比例低于 1 表示变慢，数值测试通过不代表性能改善。
 
-V07 以上默认 `MUMAXPLUS_FFT_RANK=auto` 及 `MUMAXPLUS_FFT_PADDING=compact`。单层可用 `MUMAXPLUS_FFT_RANK=3` 强制三维计划，或用 `MUMAXPLUS_FFT_PADDING=smooth` 比较小质因子填充。两者都在创建 FFT 执行器前设置。后者仅调整卷积工作网格，每轴最多增加 1/12，使用额外显存。更换后端或 SDK 后使用独立构建目录。云容器需要另行关闭，脚本不处理租赁或计费。
+V07 至 V10 默认 `MUMAXPLUS_FFT_RANK=auto` 及 `MUMAXPLUS_FFT_PADDING=compact`。单层可用 `MUMAXPLUS_FFT_RANK=3` 强制三维计划，或用 `MUMAXPLUS_FFT_PADDING=smooth` 比较小质因子填充。两者都在创建 FFT 执行器前设置。后者仅调整卷积工作网格，每轴最多增加 1/12，使用额外显存。更换后端或 SDK 后使用独立构建目录。云容器需要另行关闭，脚本不处理租赁或计费。
 
 ## V0.5 积分器内核融合
 

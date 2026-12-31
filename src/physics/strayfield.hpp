@@ -53,6 +53,10 @@ class StrayFieldExecutor {
 
   /** Compute and return the stray field. */
   virtual Field exec() const = 0;
+#ifdef MUMAXPLUS_V11
+  // Non-FFT methods retain the regular materialized result.
+  virtual void accumulate(Field& out) const;
+#endif
 
   /** Return the method of the executor. */
   virtual Method method() const = 0;
@@ -154,6 +158,9 @@ class StrayField : public FieldQuantity {
 
   /** Compute and return the stray field. */
   Field eval() const;
+#ifdef MUMAXPLUS_V11
+  void accumulate(Field& out) const;
+#endif
 
   /** Return true if one can be sure that the stray field is exactly zero. */
   bool assuredZero() const;

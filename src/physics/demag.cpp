@@ -34,6 +34,12 @@ void addDemagField(Field& field, const Ferromagnet* magnet) {
       return;
     }
   }
+#ifdef MUMAXPLUS_V11
+  if (!magnet->isSublattice()) {
+    magnet->getStrayField(magnet)->accumulate(field);
+    return;
+  }
+#endif
   field += evalDemagField(magnet);
 }
 #endif
