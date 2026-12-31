@@ -1,0 +1,13 @@
+key,value
+revision,37ee1fb39dbc87b25b982bc2506459df71c88b73
+source_sha256,249e7828f20ac0266ff3c63efd17809d4a8737f87b6829f12b1564126c06f34b
+pybind11,a2e59f0e7065404b44dfe92a28aca47ba1378dc4
+archive_sha256,1f9ca52b5adc9465a7659ad5fb311cbfa097a9505665ac69f5971f56f8f8a039
+archive_bytes,82479
+device,MetaX C550
+gpu_count,1
+rented_gpu_memory_GB,16
+focused_single_passed,99
+maca,3.10.2
+mxcc,1.0.0 (a4e493749b)
+python,3.12.3

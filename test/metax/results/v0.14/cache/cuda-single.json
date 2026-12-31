@@ -1,0 +1,676 @@
+{
+  "variant": "V14",
+  "backend": "CUDA",
+  "precision": "SINGLE",
+  "rounds": [
+    {
+      "auto": {
+        "first_use_ms": 80.141553,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 39.18645,
+          "hits": 0,
+          "source": "probe",
+          "policy": "fast",
+          "cache_status": "saved",
+          "probe_ms": 38.800876,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.1396765
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.1172705
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.09622
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.0936925
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.0921455
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.0930345
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.111186
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      },
+      "cold": {
+        "first_use_ms": 100.662348,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 62.245937,
+          "hits": 0,
+          "source": "probe",
+          "policy": "full",
+          "cache_status": "saved",
+          "probe_ms": 61.797778,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.13231875
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.2222175
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.09540275
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.0918515
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.0897285
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.09704375
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.102619
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      },
+      "warm": {
+        "first_use_ms": 37.892059,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 0.089707,
+          "hits": 0,
+          "source": "disk",
+          "policy": "full",
+          "cache_status": "hit",
+          "probe_ms": 61.797778,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.13231875
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.2222175
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.09540275
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.0918515
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.0897285
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.09704375
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.102619
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      }
+    },
+    {
+      "cold": {
+        "first_use_ms": 95.090311,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 57.714475,
+          "hits": 0,
+          "source": "probe",
+          "policy": "full",
+          "cache_status": "saved",
+          "probe_ms": 57.346139,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.132185
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.09386125
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.0956105
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.08880175
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.08663375
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.0954145
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.10334375
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      },
+      "auto": {
+        "first_use_ms": 82.89697,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 45.151139,
+          "hits": 0,
+          "source": "probe",
+          "policy": "fast",
+          "cache_status": "saved",
+          "probe_ms": 44.739034,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.1369475
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.100582
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.0969175
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.10388
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.0905105
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.171118
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.105609
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      },
+      "warm": {
+        "first_use_ms": 36.944635,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 0.096251,
+          "hits": 0,
+          "source": "disk",
+          "policy": "full",
+          "cache_status": "hit",
+          "probe_ms": 57.346139,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.132185
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.09386125
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.0956105
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.08880175
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.08663375
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.0954145
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.10334375
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      }
+    },
+    {
+      "cold": {
+        "first_use_ms": 96.322481,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 58.332993,
+          "hits": 0,
+          "source": "probe",
+          "policy": "full",
+          "cache_status": "saved",
+          "probe_ms": 57.856586,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.13303725
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.141604
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.134449
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.11483225
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.086499
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.14948725
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.11904925
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      },
+      "warm": {
+        "first_use_ms": 38.504466,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1080,
+            576
+          ],
+          "device": 0,
+          "elapsed_ms": 0.095774,
+          "hits": 0,
+          "source": "disk",
+          "policy": "full",
+          "cache_status": "hit",
+          "probe_ms": 57.856586,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.13303725
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.141604
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.134449
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.11483225
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.086499
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.14948725
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.11904925
+            }
+          ]
+        },
+        "max_abs_field_T": 0.0
+      },
+      "auto": {
+        "first_use_ms": 75.253555,
+        "fft": {
+          "shape_xy": [
+            513,
+            257
+          ],
+          "selected_xy": [
+            1050,
+            540
+          ],
+          "device": 0,
+          "elapsed_ms": 38.813015,
+          "hits": 0,
+          "source": "probe",
+          "policy": "fast",
+          "cache_status": "saved",
+          "probe_ms": 38.265002,
+          "memory_bypasses": 0,
+          "trials": [
+            {
+              "grid_xy": [
+                1026,
+                514
+              ],
+              "ms": 0.1354135
+            },
+            {
+              "grid_xy": [
+                1050,
+                540
+              ],
+              "ms": 0.0849175
+            },
+            {
+              "grid_xy": [
+                1050,
+                576
+              ],
+              "ms": 0.0932655
+            },
+            {
+              "grid_xy": [
+                1080,
+                540
+              ],
+              "ms": 0.08562
+            },
+            {
+              "grid_xy": [
+                1080,
+                576
+              ],
+              "ms": 0.0931555
+            },
+            {
+              "grid_xy": [
+                1152,
+                540
+              ],
+              "ms": 0.097169
+            },
+            {
+              "grid_xy": [
+                1152,
+                576
+              ],
+              "ms": 0.1002555
+            }
+          ]
+        },
+        "max_abs_field_T": 4.1909515857696533e-07
+      }
+    }
+  ],
+  "device": {
+    "name": "NVIDIA GeForce RTX 5070 Ti",
+    "multiprocessors": 70,
+    "warp_size": 32
+  },
+  "passed": true
+}

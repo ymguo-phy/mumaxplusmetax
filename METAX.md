@@ -2,6 +2,86 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.14 FFT 调优缓存、精度策略与三维退磁场
+
+[开发报告（PDF）](reports/v0.14/MuMaxPlus-MetaX-v0.14.pdf) · [LaTeX 源稿](reports/v0.14/MuMaxPlus-MetaX-v0.14.tex) · [逐轮数据](test/metax/results/v0.14/) · [跨进程缓存](test/metax/results/v0.14/cache/summary.csv) · [三维开关对照](test/metax/results/v0.14/diagnostics.csv)
+
+[V0.13 冻结标签](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.13-frozen)保留 `4e22e67`。使用[实测提交 `37ee1fb`](https://github.com/ymguo-phy/mumaxplusmetax/commit/37ee1fb39dbc87b25b982bc2506459df71c88b73) 的 V13 与 V14 开关进行同源构建。直接构建仍默认选择 BASELINE。日常使用新版需在构建前指定 `MUMAXPLUS_VARIANT=V14` 和后端。
+
+### 同卡复测
+
+按下方环境说明安装 Linux 依赖和 GPU SDK，初始化 pybind11 子模块，然后在仓库根目录执行
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V14
+export MUMAXPLUS_BUILD_ROOT="$PWD/build/check-v14"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+unset MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh || exit 1
+for variant in V13 V14; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+主对照交替启动两个版本。V14 的六轮共享一个临时空目录，缓存专项每轮重建目录。两种对照均不会读取用户已有的调优记录。复测命令生成独立的 `verify-*` 目录，含两种精度的主对照和缓存 JSON。末尾的长线试验单独输出到终端。
+
+### 选择策略
+
+- 默认 `MUMAXPLUS_FFT_TUNE=auto`。符合 V13 调优条件的单层自场中，FP64 保持完整搜索，FP32 缩短计时。只有型号为 `MetaX C550`、104 个计算单元、线程束宽度 64 的 513×257 单精度算例直接保留原网格。计算精度保持不变。
+- `MUMAXPLUS_FFT_TUNE=full` 使用完整搜索预算，可复用对应记录。若要重新计时，在**新进程**同时设为 `full` 并将 `MUMAXPLUS_FFT_CACHE` 指向空目录或设为 `off`。设 `MUMAXPLUS_FFT_TUNE=off` 可跳过调优及其缓存。手动指定 FFT 填充、秩或张量布局时同样跳过。
+- Linux 默认将记录写入 `$XDG_CACHE_HOME/mumaxplus/fft-v14`，无有效配置时使用 `$HOME/.cache/mumaxplus/fft-v14`。用 `MUMAXPLUS_FFT_CACHE` 指定可信的绝对目录。显式空值、相对路径或 `off` 只关闭磁盘读写。记录只包含配置和计时，不含磁化、场数组或 FFT 计划。若容器重建后仍需缓存，请将目录设在持久卷上。更换 SDK 后建议重新配置和构建，尤其是直接替换动态库而版本接口值不变时。
+- `MUMAXPLUS_FFT_VOLUME=auto` 对合格的三维实谱自场启用新的零填充、配对谱乘和裁剪。改为 `off` 可单独关闭。周期副本、偏移网格、单层及复谱路径沿用原算法。请在创建磁体前设置，比较两种模式时重建对象。
+- 在已创建的磁体上先求场再查看网格。提前访问 `.kernel` 会固定尺寸。下例中 `selected_xy` 表示首选尺寸。若 `memory_bypasses` 为正，确认实际网格时请查看求值后的 `kernel.shape`。
+
+```python
+import mumaxplus as mx
+field = magnet.demag_field
+field.eval()
+print(field.kernel.shape[-3:])  # z, y, x
+for r in mx._cpp.fft_tuning_info():
+    print(r["policy"], r["source"], r["cache_status"], r["selected_xy"])
+    print(r["elapsed_ms"], r["probe_ms"], r["hits"], r["memory_bypasses"])
+```
+
+`source` 取 `policy`、`probe` 或 `disk`，分别表示直接采用策略、实际测量和读取文件。磁盘命中时 `probe_ms` 是历史测量时间，`elapsed_ms` 是当前进程建立该条记录的时间。进程内复用增加 `hits`。
+
+### 离线复核
+
+```bash
+d=test/metax/results/v0.14
+python -B "$d/audit.py"
+python -B "$d/cache/audit_cache.py"
+python -B "$d/profile/audit_volume.py"
+python -B "$d/volume_steps.py"
+```
+
+以上命令只需 Python 标准库，请保留断言。依次复算主对照、缓存专项、CUDA 分段耗时和 CUDA 三维积分。另见 [回归计数](test/metax/results/v0.14/checks.csv)、[长线误差](test/metax/results/v0.14/long-line.csv)、[CUDA 并发缓存](test/metax/results/v0.14/cache/stress.csv) 和 [CUDA 三维轨迹](test/metax/results/v0.14/trajectory.csv)。
+
+### 可选的 RTX 5070 Ti 交叉检查
+
+建立一个含 `src/` 源码树和 `out/` 构建目录的工作区，`ROOT` 取该工作区绝对路径。用上文步骤构建 CUDA 两个版本，后端改为 `CUDA`、构建目录改为 `$ROOT/out`、设备筛选改为 `5070 Ti`。以下轨迹和 CUPTI 收集脚本固定核对该 CUDA 设备。采集器需要 CUDA 12.8 和兼容 CUPTI，可通过 `CUDA_HOME` 和 `CUPTI_ROOT` 指定目录。
+
+```bash
+cd "$ROOT/src"
+d=test/metax/results/v0.14
+result=$(mktemp -d "$ROOT/out/extra-XXXXXXXX")
+python -B "$d/trajectory.py" "$ROOT" "$result/trajectory.csv"
+python -B "$d/volume_steps.py" --root "$ROOT" --output "$result/steps.csv"
+python -B "$d/cache/stress.py" --build "$ROOT/out" --source "$ROOT/src" \
+  --output "$result/stress.csv"
+mkdir "$result/profile"
+cp "$d"/profile/{volume_activity.cpp,build_activity.sh,profile_volume.py} "$result/profile/"
+bash "$result/profile/build_activity.sh"
+python -B "$result/profile/profile_volume.py" "$ROOT" "$result/volume.csv"
+```
+
 ## V0.13 FFT 网格自动调优与退磁场、LLG 力矩融合
 
 [开发报告（PDF）](reports/v0.13/MuMaxPlus-MetaX-v0.13.pdf) · [LaTeX 源稿](reports/v0.13/MuMaxPlus-MetaX-v0.13.tex) · [实测数据](test/metax/results/v0.13/) · [单因素对照](test/metax/results/v0.13/diagnostics.csv) · [首次开销](test/metax/results/v0.13/break-even.csv)

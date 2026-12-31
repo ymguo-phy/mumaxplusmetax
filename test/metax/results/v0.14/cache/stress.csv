@@ -1,0 +1,10 @@
+case,precision,policy,source,cache_status,trials,cache_files,residual_files,result
+concurrent_a,SINGLE,full,probe,saved,7,1,0,pass
+concurrent_b,SINGLE,full,probe,saved,7,1,0,pass
+read_after_race,SINGLE,full,disk,hit,7,1,0,pass
+fp64_cold,DOUBLE,full,probe,saved,7,2,0,pass
+fast_cold,SINGLE,fast,probe,saved,7,3,0,pass
+fp64_warm,DOUBLE,full,disk,hit,7,3,0,pass
+fast_warm,SINGLE,fast,disk,hit,7,3,0,pass
+replace_truncated,SINGLE,full,probe,saved,7,3,0,pass
+read_repaired,SINGLE,full,disk,hit,7,3,0,pass

@@ -1,0 +1,423 @@
+% !TEX program = xelatex
+% Run XeLaTeX twice from reports/v0.14. Original ElegantBook 4.3.
+\documentclass[lang=cn,10pt]{elegantbook}
+\title{MuMax+ 沐曦移植开发报告}
+\subtitle{FFT 调优持久化、精度策略与三维退磁场优化}
+\author{MuMax+ MetaX 项目}
+\institute{ymguo-phy/mumaxplusmetax}
+\date{2027 年 1 月 1 日}
+\version{0.14}
+\bioinfo{代码版本}{37ee1fb}
+\extrainfo{以 V0.13 为基准，比较跨进程首次求场、三维卷积与数值误差。}
+\setcounter{tocdepth}{3}
+\logo{logo-blue.png}
+\cover{cover.jpg}
+
+\begin{document}
+\maketitle
+\frontmatter
+\tableofcontents
+\mainmatter
+
+
+\chapter{沐曦 C550 实测结论}
+在一张 16 GB 的 MetaX C550 上，V0.14 有两处可重复的收益。对于反复运行的
+$513\times257$ 薄膜，单精度省去已知无益的搜索，双精度从第二个进程起可复用网格。
+对于反复计算三维退磁场的任务，两个尺寸的单精度求场耗时减少约 $34\%$，双精度减少
+$19\%$ 至 $22\%$。本轮在 C550 上计时的三维任务止于求场，完整三维积分步另在 CUDA 上测试。
+
+\section{跨进程复用与首次求场}
+测试平台使用 MACA 3.10.2、mxcc 1.0.0 和 Python 3.12.3。每轮在新进程中建立薄膜并执行
+首次退磁场求值。下表将 V0.14 第一个进程与其余五个进程分列，以免掩盖首次搜索的成本。
+两版在每种精度下都选中相同网格。
+
+\begin{table}[htbp]
+\centering
+\caption{C550 自动策略，首次用时单位为毫秒。除首轮外均取对应轮次的中位数}
+\begin{tabular}{lrrrrr}
+\toprule
+精度 & FFT 网格 & V0.13 六轮 & V0.14 首轮 & V0.14 后五轮 & 胜轮 \\
+\midrule
+FP32 & $1050\times540$ & 145.22 & 69.47 & 69.49 & 6/6 \\
+FP64 & $1152\times540$ & 206.51 & 206.68 & 73.98 & 5/6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+FP32 在 V0.13 每轮都测六个候选，中位调优耗时 76.09 ms，最终均未改变初始网格。
+V0.14 六轮均由策略直接选择，候选数为零，不依赖已有磁盘文件。
+六轮的首次用时中位数为 69.48 ms，相对 V0.13 为 2.09 倍。
+
+FP64 的 V0.14 首轮完整搜索耗时约 133.38 ms，首次用时与 V0.13 接近。
+随后五个独立进程全部从磁盘读取，查找耗时的中位数为 0.104 ms，
+仍需约 74 ms 建立模型、卷积核和计划并完成首次求场。若每次都换到一个空目录，就得不到这一收益。
+
+\subsection{强制完整搜索能否正确复用}
+另在 V0.14 单独测试完整搜索、跨进程读取和空目录自动模式。这样即使自动模式跳过了 FP32 搜索，
+也能独立检验其文件读写。每种精度三轮，计时单位为毫秒。表中加速比只比较同一精度下
+完整搜索的冷启动和命中，不合并自动策略的节省。
+
+\begin{table}[htbp]
+\centering
+\caption{C550 缓存专项，前两列共用目录，自动模式使用另一空目录}
+\begin{tabular}{lrrrrr}
+\toprule
+精度 & 首次完整搜索 & 新进程命中 & 自动模式 & 冷启动/命中 & 胜轮 \\
+\midrule
+FP32 & 144.79 & 69.47 & 69.45 & 2.084 & 3/3 \\
+FP64 & 206.55 & 73.82 & 206.35 & 2.798 & 3/3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+FP32 的搜索或查找耗时从 75.80 降到 0.118 ms，FP64 从 133.67 降到 0.115 ms。
+六次命中均复现原有的候选顺序、耗时和选定尺寸。每轮三种模式之间的场分量最大绝对差均为零。
+此处只验证新进程能读取同一目录中的记录，未测试容器销毁后的存储保留。
+
+\clearpage
+\section{三维退磁场}
+主对照分别编译 V0.13 与 V0.14，另在同一 V0.14 进程内交替开关三维优化。
+下表的耗时为每次求场的中位数，单位为微秒。主对照以两版耗时之比计算，
+开关对照以关闭和开启时的耗时之比计算，均以大于 1 为改善。
+
+\begin{table}[htbp]
+\centering
+\caption{两种对照均在 C550 上完成。每行的两项对照均为六轮全胜}
+\begin{tabular}{llrrrr}
+\toprule
+物理网格 & 精度 & V0.13 & V0.14 & 主对照 & 开关对照 \\
+\midrule
+$128\times64\times8$ & FP32 & 261.96 & 173.02 & 1.514 & 1.513 \\
+$96\times48\times12$ & FP32 & 227.40 & 150.83 & 1.508 & 1.502 \\
+$128\times64\times8$ & FP64 & 428.88 & 334.92 & 1.281 & 1.288 \\
+$96\times48\times12$ & FP64 & 420.52 & 340.43 & 1.235 & 1.236 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+两种对照使用的 FFT 网格均为 $256\times128\times16$ 和 $192\times96\times24$。
+主对照每轮加速比在 FP32 为 1.45 至 1.57，在 FP64 为 1.21 至 1.30。
+同进程开关对照的结果接近主对照，支持把稳态节省归于三维路径的改动。
+本次三维开关同时控制填充、谱乘和裁剪，尚不能把 C550 上的节省单独归于某一个核。
+
+首次求场不一定更快。例如 $96\times48\times12$ 的 FP32 开关对照，从建模到首次求场
+的中位数由 30.93 增至 34.60 ms，六轮中有四轮变慢。按约 3.66 ms 的差额和每次约
+75.72 微秒的稳态节省估算，还需约 49 次求场才能抵消。初始耗时波动明显，这一估算仅适用于本组数据。
+
+\section{薄膜稳态与数值检查}
+\begin{table}[htbp]
+\centering
+\caption{C550 薄膜固定步长积分，单步耗时单位为微秒}
+\begin{tabular}{llrrrr}
+\toprule
+物理网格 & 精度 & V0.13 & V0.14 & 加速比 & 胜轮 \\
+\midrule
+$512\times256$ & FP32 & 2229.12 & 2150.59 & 1.037 & 3/6 \\
+$513\times257$ & FP32 & 2311.57 & 2260.25 & 1.023 & 5/6 \\
+$512\times256$ & FP64 & 3456.80 & 3514.18 & 0.984 & 2/6 \\
+$513\times257$ & FP64 & 4226.74 & 4231.09 & 0.999 & 2/6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+常规 FP64 薄膜单步耗时上升 $1.66\%$，奇数薄膜上升 $0.10\%$。两者逐轮比值均跨过 1。
+常规薄膜不触发搜索，奇数薄膜的稳态 FFT 尺寸也没有改变。
+因此，二维任务最有把握的收益在反复启动时，现有数据不足以断言 FP64 单步有稳定改善。
+
+C550 上 V0.13 与 V0.14 每种精度分别通过 211 和 233 项回归，单精度另先行检查 99 项，
+与完整回归有重叠。主对照所测磁化分量、场分量和相对能量差异均为零。
+三维开关对照也未观察到场差异。以 524288 点 FFT 单独检查长线首尾脉冲，
+两版对参考场的最大绝对误差均为 FP32 的 $2.98\times10^{-8}$ T 和 FP64 的
+$3.33\times10^{-16}$ T。版本间相同不代表物理离散误差为零。
+\chapter{实现与适用范围}
+\section{从进程内复用扩展到磁盘复用}
+V0.13 只在进程内保存网格选择。同一尺寸分多次启动 Python 时，每个进程都重新搜索。
+V0.14 保留原有的 64 条进程内记录，再加入磁盘记录。首次需要计划时先查内存，
+未命中再读磁盘。两者都没有可用结果时才测量候选。每个新对象仍需建立自己的卷积核和正逆变换计划。
+因此，省掉的时间主要来自候选测量，不能将读取文件的耗时当成整个首次求场的耗时。
+
+\subsection{什么条件下可以复用}
+一条记录对应同一后端、设备型号、计算单元数、线程束宽度、运行时与驱动版本、
+FFT 库版本、浮点精度、搜索策略和物理尺寸。键还包括缓存格式版本与批量布局。
+部分 MACA 版本的接口可能返回相同的版本号，故在构建时还会计算所链接的
+mcFFT 和运行时库的文件摘要，将其纳入沐曦缓存键。相同型号和规格的卡可共用网格选择。
+
+记录只包含配置标识、搜索总时长、各候选尺寸与耗时。文件以可往返还原的十进制精度保存，
+不包含磁化、场数组、设备指针或 FFT 计划。读取时检查文件类型、8 KiB 上限、校验和、完整键、
+候选次序以及耗时的有效性，按本机生成的候选列表和门槛重新选出尺寸。校验和用于检查意外损坏。
+只保存所有候选均完成测量的记录。缓存中的网格若大于原网格，使用前再次检查可用显存。
+低于 $32L_xL_y\,\mathrm{sizeof}(\mathrm{real})$ 字节的预算就为当前对象采用原尺寸。
+此预算为保守筛选，不能保证所有厂商计划工作区均能分配成功。
+
+\subsection{失败与并发}
+先在目标目录独占创建临时文件，写完关闭后再重命名。两个进程同时首次使用时可能各自完成一次搜索，
+最终只保留一份完整结果。没有进程间排队或断电持久性承诺。文件损坏、被截断、不可读或版本不符时，
+重新测量。写入失败时仍可使用当前进程内的结果。磁盘文件不自动淘汰，频繁扫描不同尺寸时需留意目录占用。
+
+\section{按浮点精度分配搜索时间}
+调优仍仅适用于开放边界、源和目标相同、默认退磁核参数的二维自场。
+物理尺寸每轴至少为 4，总单元数为 32768 至 1048576。若两条紧凑边长都是
+仅含 $2,3,5,7$ 质因数的偶数则跳过。显式设置补齐、FFT 秩或谱张量策略时，程序尊重原有选择。
+在同一对象第一次需要计划之前读取 \texttt{kernel} 也会固定网格。
+
+新增候选以 $2n_x,2n_y$ 为起点，边长最多扩展 $1/8$，面积最多为最小平滑候选面积的
+$1.2$ 倍。保留原网格作为对照，沐曦后端若发现原网格不满足平滑偶数条件则跳过搜索。
+每个候选在独立缓冲区放置三个不同脉冲，
+执行批量正变换、归一化单位张量乘法与逆变换。预热两次后按组计时，组末同步，
+取各组平均单次耗时的中位数。末尾逐点检查三个平面的往返误差，排除非有限结果和超差候选。
+测量时硬件负载会影响结果，缓存可把一次不理想的选择带到后续进程。
+
+\clearpage
+\subsection{选择规则}
+令 $t_0$ 为原网格单次耗时，$t_*$ 为通过检查的候选中最短耗时。原网格有效时，
+只有 $t_* < (1-\eta)t_0$ 才更换网格，$\eta$ 见下表。若原网格未能完成测试，则从仍然有效的候选
+中选择耗时最短者，但不写入不完整的磁盘记录。没有可用测量时保持原尺寸。
+
+\begin{table}[htbp]
+\centering
+\caption{自动策略的搜索预算}
+\begin{tabular}{lrrr}
+\toprule
+适用范围 & 每个候选计时 & 含预热总次数 & 切换门槛 \\
+\midrule
+已验证的 C550 单精度薄膜 & 跳过 & 0 & 保持原网格 \\
+其他合格 FP32 网格 & 3 组，每组 2 次 & 8 & 节省超过 $5\%$ \\
+合格 FP64 网格 & 5 组，每组 4 次 & 22 & 节省超过 $3\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+第一行严格匹配型号 \texttt{MetaX C550}、104 个计算单元、线程束宽度 64 和 $513\times257$ 单层薄膜。
+依据是 \href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.13/test/metax/results/v0.13}{上轮测量}
+中 FP32 六轮都保留 $1050\times540$，搜索却消耗约 75 毫秒。
+驱动或任务负载变化后，可指定 \texttt{full} 重新评估。两种策略均不降低磁化、张量或 FFT 的浮点精度。
+
+\section{三维自退磁场的改动}
+\subsection{填充与裁剪}
+设物理尺寸为 $(n_x,n_y,n_z)$，FFT 尺寸为 $(L_x,L_y,L_z)$。一般三维开边界自卷积的
+三个轴都接近加倍，填充区约占 $7/8$。新核仍向所有位置写入确定的值，先排除整层和整行的零区域，
+仅在有效区域读取几何掩膜、饱和磁化和磁化方向。三个分量分别写入连续数组。
+对逆变换输出，物理单元的线性编号 $i$ 对应填充数组编号
+\begin{equation}
+ j=i+(L_x-n_x)\left\lfloor\frac{i}{n_x}\right\rfloor
+       +L_x(L_y-n_y)\left\lfloor\frac{i}{n_xn_y}\right\rfloor .
+\end{equation}
+两个商相互独立。主机预先生成除数的整数倒数，设备使用宽整数乘积高位和一次余数修正得到精确整数商。
+这种映射同时用于独立求场、有效场累加及融合 LLG 路径，保留几何外和冻结单元的原有处理。
+
+\subsection{六个张量分量的配对读取}
+三维对称退磁张量有六个独立系数。V0.14 按 $(xx,yy)$、$(xy,xz)$、$(zz,yz)$
+三对存储，两个初始化批次在同一流中依次写入第三对。每个频点读取三个对齐的向量，
+磁化的实部与虚部仍分别乘以同一实矩阵。此布局保留全部六个系数和原有的加法顺序，
+没有减少张量元素数量，也不引入额外的高频截断。记缩放后的实谱系数为 $K_{ij}$，
+变换后的源为复向量 $\widetilde{\mathbf M}$，则每个频点的输出满足
+\begin{equation}
+  \widetilde{\mathbf B}=
+  \begin{pmatrix}
+  K_{xx} & K_{xy} & K_{xz}\\
+  K_{xy} & K_{yy} & K_{yz}\\
+  K_{xz} & K_{yz} & K_{zz}
+  \end{pmatrix}
+  \widetilde{\mathbf M}.
+\end{equation}
+第三个分量依次计算 $K_{zz}\widetilde M_z$ 和
+$K_{xz}\widetilde M_x+K_{yz}\widetilde M_y$，再相加，维持原实现的舍入顺序。
+
+新路径只在合格的三维实谱卷积中使用。周期副本、偏移目标和显式复谱仍沿用原实现。
+单层薄膜保留二维计算。两组三维对照都保持原有 FFT 尺寸，故其差异不涉及网格自动调优。
+
+
+\chapter{CUDA 对照与三维积分}
+\section{算子收益能否传到积分器}
+在 RTX 5070 Ti 上采用 CUDA 12.8。除了与沐曦相同的主对照，还单独测量两组三维固定步长积分。
+每行各有 66 对样本。积分包括交换、外场、退磁场、力矩计算和求解器本身的工作。
+下表将求一次退磁场和完成一个积分步分开列出，所有耗时均以微秒为单位。
+
+\begin{table}[htbp]
+\centering
+\caption{CUDA 三维求场和完整积分步，每组比较六轮}
+\begin{tabular}{llrrrr}
+\toprule
+尺寸与精度 & 任务 & V0.13 & V0.14 & 加速比 & 胜轮 \\
+\midrule
+$128\times64\times8$，FP32 & 求场 & 133.14 & 91.35 & 1.457 & 6 \\
+$96\times48\times12$，FP32 & 求场 & 120.88 & 91.24 & 1.325 & 6 \\
+$128\times64\times8$，FP64 & 求场 & 645.36 & 554.60 & 1.164 & 6 \\
+$96\times48\times12$，FP64 & 求场 & 599.61 & 533.16 & 1.125 & 6 \\
+\midrule
+$128\times64\times8$，FP32 & 积分步 & 1131.72 & 996.10 & 1.136 & 5 \\
+$96\times48\times12$，FP32 & 积分步 & 1083.16 & 914.33 & 1.185 & 6 \\
+$128\times64\times8$，FP64 & 积分步 & 4337.92 & 3937.08 & 1.102 & 4 \\
+$96\times48\times12$，FP64 & 积分步 & 4114.46 & 3737.16 & 1.101 & 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+两组 FP32 求场的逐轮比值分别为 1.23 至 4.03 和 1.10 至 4.18，波动较大。
+在同一进程的 V0.14 内交替关闭和开启三维优化，两组 FP32 比值为 1.463 与 1.344，
+FP64 为 1.140 与 1.134，四组均六轮全胜。两种模式的三维场分量最大绝对差为零。
+
+\section{哪一段节省时间}
+用 CUPTI 记录 V0.14 内两条路径的设备时间。每个尺寸和精度下，每种模式每轮预热八次后记录
+32 次，共六轮。两种模式交替先后顺序。4608 个核事件包含填充、谱乘和裁剪，不含 FFT 库内核。
+以 $128\times64\times8$ 为例，三个操作的中位耗时如下。
+
+\begin{table}[htbp]
+\centering
+\caption{CUDA 设备耗时，单位为微秒}
+\begin{tabular}{lrrrr}
+\toprule
+操作 & FP32 关闭 & FP32 开启 & FP64 关闭 & FP64 开启 \\
+\midrule
+零填充与磁化写入 & 60.849 & 4.256 & 86.443 & 7.808 \\
+频域张量乘法 & 5.952 & 5.665 & 16.191 & 14.495 \\
+逆变换后裁剪 & 1.600 & 1.472 & 2.080 & 1.984 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+主要节省来自填充。用填充的加速比预测整个求场会高估收益，因为正逆变换依旧执行，
+积分器还需多次计算其他有效场项。此处分段数据只衡量 CUDA 实现。沐曦各阶段的耗时需在
+C550 上单独采集，不能据此判断 mcFFT 的耗时占比。
+
+\clearpage
+\section{首次启动与稳态}
+相同的 $513\times257$ 薄膜在 CUDA 上没有触发 C550 专用策略。
+每种精度测试三轮，每轮采用三个独立进程。完整搜索的首次用时与其后磁盘命中的首次用时，
+FP32 从 96.32 降至 37.89 ms，FP64 从 258.39 降至 50.30 ms，均为三轮全胜。
+其中，查找或搜索本身的时间分别从 58.33 降至 0.096 ms 和从 208.08 降至 0.116 ms。
+自动策略使用空目录时，FP32 缩减预算后的首次用时为 80.14 ms，FP64 为 261.44 ms。
+
+主对照中，常规薄膜每步由 FP32 的 838.20 增至 851.52 微秒，FP64 由 4120.09 增至
+4149.13 微秒，两者均仅一轮较快。奇数薄膜的两种精度分别为 1.022 和 1.003 倍，
+胜轮数分别为四轮和两轮。因此不能据首次求场的节省推断二维稳态迭代也会加速。
+
+\subsection{并发写入和异常恢复}
+另用九个 CUDA 子进程检查缓存。两个 FP32 进程同时从空目录启动，都测量并写入相同的键。
+后续进程读到完整记录。再以 FP64 完整预算、FP32 缩减预算分别写入和读取，
+共保留三个文件。将第一条记录截断后，下一进程重新搜索并写入，末次进程成功读取，
+各阶段均未见遗留临时文件。该试验只验证同机共享目录，未测试跨主机共享、容器重建或突然断电。
+
+\section{数值回归和短轨迹}
+两种精度各通过 V0.13 的 211 项和 V0.14 的 233 项回归，每种组合另通过 81 项上游退磁场
+和周期边界测试。在 262144 个单元的长线首尾各放置一个独立脉冲，以 524288 点 FFT 计算。
+两版最大绝对误差均为 FP32 的 $1.79\times10^{-7}$ T 和 FP64 的 $2.78\times10^{-16}$ T。
+
+\begin{table}[htbp]
+\centering
+\caption{CUDA 主对照中观察到的最大差异}
+\begin{tabular}{lrrr}
+\toprule
+精度 & 磁化分量 & 场分量（T） & 相对能量 \\
+\midrule
+FP32 & $1.79\times10^{-7}$ & $3.74\times10^{-7}$ & $3.18\times10^{-7}$ \\
+FP64 & $3.33\times10^{-16}$ & $5.54\times10^{-16}$ & $1.90\times10^{-15}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+三维积分的 264 对样本中，磁化分量和总能量的差异均为零。另外在 $128\times64\times8$ 上以
+100 fs 固定步长运行 256 步，比较第 0、1、8、32、64、128、256 步。
+在名义时长 25.6 ps 内，七个采样点在两版间的磁化和能量仍相同。磁化模长对 1 的最大偏差为
+FP32 的 $1.79\times10^{-7}$ 和 FP64 的 $2.22\times10^{-16}$。
+这组轨迹不覆盖长时间演化、热噪声和随机切换，也未在沐曦上重复。
+
+\chapter{验证方法与复现}
+\section{初态与计时}
+常规和奇数薄膜分别为 $512\times256\times1$ 与 $513\times257\times1$。单元为边长 3 nm 的立方体。
+铁磁体积分取 $M_s=8\times10^5$ A/m，$A=13$ pJ/m，$\alpha=0.05$，
+$\gamma=1.7595\times10^{11}$ rad/(s T)，沿 $+z$ 施加 0.1 T 外场。三维求场单独给定
+饱和磁化和非均匀初态，沿厚度方向改变相位以覆盖 $xz$ 与 $yz$ 耦合。
+两版按相同物理网格和相同初态比较。
+
+每种设备和精度独立比较六轮，轮换 V0.13 与 V0.14 的先后顺序，每轮每版使用新进程。
+主对照包括六项积分、九项场算子和一项初始化。每轮每版 11 个样本。
+加速比为两版各 66 个样本的中位数之比 $S=t_{13}/t_{14}$，大于 1 表示新版耗时较短。
+胜轮数另按每一轮两版的中位数比较。小幅差别须结合轮间波动解读。
+除 CUPTI 外，计时均取设备同步前后的主机墙钟，稳态计时不含读回比较结果的时间。
+
+\begin{itemize}
+\item 场算子预热八次，每个样本连续求值 32 次并取平均。独立初始化测试预热两次，
+每个样本包括创建常规薄膜的一个新杂散场对象和首次求场。
+\item 积分采用固定 10 fs 步长的 Dormand--Prince 方法，预热两步后逐步计时。
+另用 Heun 方法构造一次拒步，比较两版最终接受的步长和磁化。
+\item 首次求场从建立算例之前计到首次显式求场并同步，含建模及初始化中可能发生的求场，
+不含导入 Python 模块。主对照每轮每版只有一次该记录。V0.14 的六个进程共享一个初始为空的临时目录。
+\item 缓存专项另测三轮。每轮先以常规薄膜预热运行时，再比较三个独立进程在奇数薄膜上的首次用时。
+完整搜索先写空目录，另一进程从该目录读取。自动策略用独立空目录，依次排在第一、二、三位。
+\item 三维单因素对照使用同一 V0.14 进程，按轮交替两种模式的先后顺序。分别新建磁体，
+预热八次，每轮各采五组，每组求值 32 次。两种模式均使用原始两倍边长，比较每种模式的 30 个样本。
+\end{itemize}
+
+取 $\delta=2\times10^{-5}$（FP32）或 $10^{-11}$（FP64）。磁化分量检查绝对误差。
+各轮能量最大绝对差除以该轮 V0.13 的能量绝对峰值。场分量逐点检查
+$|B_{13}-B_{14}|\leq\delta\,\mathrm{T}+\delta|B_{14}|$。
+缓存专项以完整搜索冷启动的场为参照。三维专项另用非均匀 $M_s$ 和交替方向的磁化对照直接求和，
+取参考场峰值的 $3\times10^{-5}$ 或 $2\times10^{-11}$ 为绝对容差。
+含掩膜和冻结单元的用例还对比复谱、原实谱与新实谱，检查融合及独立力矩。
+
+\section{构建和使用}
+\href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.13-frozen}{冻结标签}
+保留原版 \texttt{4e22e67}。本轮两版共用
+\href{https://github.com/ymguo-phy/mumaxplusmetax/commit/37ee1fb39dbc87b25b982bc2506459df71c88b73}{实测源码 \texttt{37ee1fb}}
+和 pybind11 子模块 \texttt{a2e59f0}，以 V13 和 V14 编译开关隔离。
+直接构建默认仍为 \texttt{BASELINE}。参考
+\href{https://github.com/ymguo-phy/mumaxplusmetax/blob/metax-v0.14/METAX.md}{构建指南}
+配置 Linux 和依赖后，在仓库根目录执行
+\begin{verbatim}
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V14
+export MUMAXPLUS_BUILD_ROOT="$PWD/build/check-v14"
+export MUMAXPLUS_EXPECT_DEVICE=C550
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+unset MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+export MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+bash test/metax/verify.sh
+\end{verbatim}
+
+\clearpage
+\subsection{日常使用与重新调优}
+在新进程创建磁体前设置以下变量。环境变量名均以 \texttt{MUMAXPLUS\_FFT\_} 开头。
+\begin{itemize}
+\item \texttt{CACHE} 可填可写的绝对目录。Linux 默认在 \texttt{XDG\_CACHE\_HOME} 下的
+\texttt{mumaxplus/fft-v14}，无有效配置时使用用户主目录的 \texttt{.cache} 作为上级目录。
+设为 \texttt{off}、空值或相对路径会关闭磁盘读写，仍可复用本进程记录。
+\item \texttt{TUNE=auto} 按精度选择预算，\texttt{off} 关闭调优及调优缓存。
+\texttt{full} 指定完整预算，仍会复用已有记录。要强制重测，在新进程将
+\texttt{TUNE} 设为 \texttt{full}，并将 \texttt{CACHE} 设为 \texttt{off} 或新的空目录。
+\item \texttt{VOLUME=auto} 默认开启合格的三维路径，设为 \texttt{off} 可单独关闭。
+要复现整个旧版本，直接编译 V13。
+\end{itemize}
+
+对已配置的铁磁体 \texttt{magnet}，先求场再检查实际尺寸。记录中的 \texttt{selected\_xy} 为首选尺寸，
+显存回退时以 \texttt{kernel.shape} 为准。
+\begin{verbatim}
+import mumaxplus as mx
+field = magnet.demag_field
+field.eval()
+print(field.kernel.shape[-3:])  # z, y, x
+for r in mx._cpp.fft_tuning_info():
+    print(r["policy"], r["source"], r["cache_status"])
+    print(r["selected_xy"], r["hits"], r["memory_bypasses"])
+    print(r["elapsed_ms"], r["probe_ms"], r["trials"])
+\end{verbatim}
+
+\texttt{elapsed\_ms} 是建立该进程记录所用的时间。磁盘命中时，\texttt{probe\_ms} 是上次搜索
+的历史耗时。若直接替换运行时库且版本接口返回的值不变，建议重新配置并编译，或改用新的缓存目录。
+
+\section{复核数据}
+在含报告和结果的\href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.14/test/metax/results/v0.14}{发布分支}
+或解压的报告包中执行以下命令，无须 GPU。
+\begin{verbatim}
+python -B test/metax/results/v0.14/audit.py
+python -B test/metax/results/v0.14/cache/audit_cache.py
+python -B test/metax/results/v0.14/profile/audit_volume.py
+python -B test/metax/results/v0.14/volume_steps.py
+\end{verbatim}
+
+第一项根据每轮 JSON 重算主计时、三维开关对照、网格选择和首次用时，核对能量误差和汇总表。
+第二项复核冷启动、命中和自动策略的网格、候选及时间记录。
+后两项从 CUDA 的逐次记录复算分段耗时和积分步汇总。全量磁化和场数组在运行时比较，
+归档仅保存其误差统计。离线复核检验已存结果的一致性，重现物理计算仍需相应设备。
+\end{document}

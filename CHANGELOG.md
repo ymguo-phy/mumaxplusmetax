@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V14 persistent FFT tuning and 3D demagnetization
+
+- Preserved [V13 at 4e22e67](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.13-frozen). [Tested commit 37ee1fb](https://github.com/ymguo-phy/mumaxplusmetax/commit/37ee1fb39dbc87b25b982bc2506459df71c88b73) adds a versioned disk cache, precision-dependent FFT search budgets, and new 3D padding, paired tensor reads and cropping.
+- The 513×257 film on the tested C550 skipped FP32 search, cutting median first use from 145.22 to 69.48 ms. FP64 searched once, then hit the disk cache in five new processes. The independent FP64 cold and warm medians were 206.55 and 73.82 ms. Regular-film FP64 steps took 1.66% longer.
+- C550 3D field evaluations sped up by 1.514× and 1.508× in FP32 and 1.281× and 1.235× in FP64. All four comparisons won six of six rounds. Full 3D integration steps and CUPTI traces were measured on the RTX 5070 Ti only.
+- V14 passed 233 tests per precision on each device. [Reproduction guide](METAX.md), [data and offline checks](test/metax/results/v0.14/), [report](reports/v0.14/MuMaxPlus-MetaX-v0.14.pdf) and [editable LaTeX](reports/v0.14/MuMaxPlus-MetaX-v0.14.tex) include the limitations. Run XeLaTeX twice in `reports/v0.14/` with the supplied original ElegantBook 4.3 class and assets.
+
 ## 2027-01-01 · V13 film FFT tuning and fused LLG torque
 
 - Preserved [V12 at 5caa794](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.12-frozen). [Tested commit 853650b](https://github.com/ymguo-phy/mumaxplusmetax/commit/853650b9b9b8a4195b1ca5ba40310e3e9b3f1652) adds on-device FFT selection and a fused crop, accumulation and torque kernel. The release also accepts V12 and V13 in the Python build entry point.
