@@ -1,0 +1,139 @@
+"""Audit the aggregated CUDA CUPTI MEMORY2 ledger with no SDK or GPU.
+
+Each median uses three independent processes with the same requested
+policy. Also report the actual choices and individual extrema. A phase's
+peak is the maximum of live allocation sizes over just that phase,
+including its opening balance. Positive deltas mean more bytes than V16.
+"""
+import argparse
+import csv
+import io
+from pathlib import Path
+import re
+from statistics import median
+
+
+HERE = Path(__file__).resolve().parent
+GRIDS = [(128, 64, 8), (96, 48, 12), (512, 256, 1), (128, 64, 16)]
+POLICIES = ("baseline", "native", "tiled", "strided", "auto")
+STAGES = ("one", "two", "pair_step", "survivor", "survivor_step", "released")
+PHASES = ["context"] + [f"{part}_{stage}" for part in ("cold", "warm") for stage in STAGES]
+MODELS = [0] + [1, 2, 2, 1, 1, 0]*2
+TURNS = (1, 2, 3)
+
+
+def policies(grid):
+    return POLICIES + (("fused",) if grid[2] == 8 else ())
+
+
+def check_layout(row, grid, fp, mode):
+    selected, source = row["selected"], row["source"]
+    if mode == "baseline":
+        assert (selected, source) == ("native", "baseline")
+    else:
+        assert selected in ("native", "strided", "tiled", "fused")
+        assert source in ("probe", "memory", "skip", "forced", "fallback")
+        if selected == "fused":
+            assert grid[2] == 8
+        if source == "fallback":
+            assert selected == "native"
+        elif mode != "auto":
+            assert selected == mode
+    nx, ny, nz = grid
+    length = nz if nz > 1 else ny
+    bins = (nx+1) * (2*ny if nz > 1 else 1)
+    size = 6*(2*ny)*(2*nz if nz > 1 else 1)*(8 if fp == "DOUBLE" else 4)
+    expected = {"native": (3, 0, 0), "strided": (length, bins, 0),
+                "tiled": (3*length, 3*bins, size), "fused": (3*length, 0, 0)}
+    assert tuple(int(row[k]) for k in ("inner_batch", "outer_batch", "extra_bytes")) == expected[selected]
+
+
+def ledger(path):
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    device, = {r["device"] for r in rows}
+    assert device
+    runs = {}
+    for r in rows:
+        fp, policy = r["precision"], r["policy"]
+        grid = tuple(int(r[k]) for k in "xyz")
+        turn = int(r["turn"])
+        assert grid in GRIDS and policy in policies(grid)
+        assert fp in ("SINGLE", "DOUBLE") and turn in TURNS
+        assert r["variant"] == ("V16" if policy == "baseline" else "V17")
+        group = runs.setdefault((fp, grid, policy, turn), {})
+        idx = len(group)
+        assert idx < len(PHASES) and r["phase"] == PHASES[idx]
+        if r["phase"].endswith(("_one", "_two")):
+            check_layout(r, grid, fp, policy)
+        else:
+            assert not (r["selected"] or r["source"])
+            assert all(int(r[k]) == 0 for k in ("inner_batch", "outer_batch", "extra_bytes"))
+        values = {k: int(v) for k, v in r.items() if k.endswith("_bytes")
+                  or k in ("allocs", "frees", "users")}
+        assert min(values.values()) >= 0
+        start = group[PHASES[idx-1]]["current_bytes"] if group else 0
+        current = values["current_bytes"]
+        assert start + values["allocated_bytes"] - values["freed_bytes"] == current
+        assert max(current, start) <= values["peak_bytes"] <= start + values["allocated_bytes"]
+        assert bool(values["allocated_bytes"]) == bool(values["allocs"])
+        assert bool(values["freed_bytes"]) == bool(values["frees"])
+        assert values["users"] == (MODELS[idx] if fp == "DOUBLE" else 0)
+        if not values["users"]:
+            assert not values["saved_bytes"]
+        if r["phase"] == "cold_one":
+            assert values["allocs"] and current > 0
+        group[r["phase"]] = dict(values, selected=r["selected"], source=r["source"])
+    expected = {(fp, g, p, turn) for fp in ("SINGLE", "DOUBLE")
+                for g in GRIDS for p in policies(g) for turn in TURNS}
+    assert set(runs) == expected and all(list(v) == PHASES for v in runs.values())
+    return device, runs
+
+
+def summarize(root=HERE, revision=None):
+    rev = revision or (root.parent / "revision.txt").read_text().strip()
+    assert re.fullmatch("[0-9a-f]{40}", rev)
+    device, runs = ledger(root / "memory.csv")
+    result = io.StringIO(newline="")
+    out = csv.writer(result, lineterminator="\n")
+    out.writerow(("revision device precision x y z variant policy repeats phase models "
+                  "first_choices second_choices fallback_models current_bytes min_current_bytes "
+                  "max_current_bytes v16_current_bytes delta_current_bytes peak_bytes "
+                  "min_peak_bytes max_peak_bytes v16_peak_bytes delta_peak_bytes").split())
+    for fp in ("SINGLE", "DOUBLE"):
+        for grid in GRIDS:
+            for policy in policies(grid):
+                group = [runs[fp, grid, policy, t] for t in TURNS]
+                ref = [runs[fp, grid, "baseline", t] for t in TURNS]
+                for i, phase in enumerate(PHASES[1:], 1):
+                    cycle = phase.split("_")[0]
+                    decisions = [[g[cycle + "_" + s] for g in group] for s in ("one", "two")]
+                    if phase.endswith("_one"):
+                        decisions[1] = []
+                    labels = ["|".join(r["selected"] for r in rows) for rows in decisions]
+                    fallbacks = sum(r["source"] == "fallback" for rows in decisions for r in rows)
+                    variant = "V16" if policy == "baseline" else "V17"
+                    row = [rev, device, fp, *grid, variant, policy, len(group), phase, MODELS[i],
+                           *labels, fallbacks]
+                    for field in ("current_bytes", "peak_bytes"):
+                        values = [g[phase][field] for g in group]
+                        base = median(g[phase][field] for g in ref)
+                        row.extend([median(values), min(values), max(values), base, median(values)-base])
+                    out.writerow(row)
+    return result.getvalue().encode("utf-8")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--root", type=Path, default=HERE)
+    parser.add_argument("--revision")
+    args = parser.parse_args()
+    data = summarize(args.root, args.revision)
+    target = args.root / "summary.csv"
+    if args.write:
+        target.write_bytes(data)
+    assert target.read_bytes() == data
+    print("Verified 126 CUDA processes, 1638 memory checkpoints and 504 policy/phase comparisons")

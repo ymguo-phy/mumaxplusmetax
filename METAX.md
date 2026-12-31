@@ -2,6 +2,87 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.17 规则网格分解式 FFT
+
+[开发报告](reports/v0.17/MuMaxPlus-MetaX-v0.17.pdf) · [LaTeX 源稿](reports/v0.17/MuMaxPlus-MetaX-v0.17.tex) · [主对照](test/metax/results/v0.17/fft-summary.csv) · [选路与批次](test/metax/results/v0.17/fft-split.csv) · [强制切换](test/metax/results/v0.17/fft-control.csv) · [设备事件](test/metax/results/v0.17/fft-events.csv) · [独立轨迹](test/metax/results/v0.17/fft-trajectory.csv)
+
+[V0.16 冻结标签](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.16-frozen)保留在 `c2d344b`。本轮用[实测代码 30a473a](https://github.com/ymguo-phy/mumaxplusmetax/commit/30a473aec75c28f7a19a6c53d812eecf64840246) 分别编译 V16 与 V17。在编译前指定 `MUMAXPLUS_VARIANT=V17`，直接调用 CMake 或 pip 的默认值仍为 BASELINE。对不同源码、后端、版本和精度使用独立构建目录，避免 Python 绑定与库文件混用。
+
+### 在 Linux 复测
+
+按下文准备好依赖与 SDK，在仓库根目录执行。NVIDIA 参照机将后端设为 `CUDA`，并把设备筛选改为实际名称中的一段，例如 `5070 Ti`。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V17
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d)"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PLAN MUMAXPLUS_FFT_SPLIT MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK
+unset MUMAXPLUS_FFT_TENSOR MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FFT_FILM MUMAXPLUS_VOLUME_EXCHANGE MUMAXPLUS_VOLUME_RK
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh || exit 1
+for variant in V16 V17; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+前一项在同一台设备运行两个版本、两种精度的探针、回归和对照。结果目录见 `Results`。后面的循环单独检查 262144 格长线。对照脚本会清空继承的运行时 FFT 开关，交替启动两个版本，并在 V17 中另外轮换强制路径。仅验证双精度可在执行前设 `MUMAXPLUS_VERIFY_PRECISIONS=DOUBLE`，同时将循环缩减到 DOUBLE。
+
+### 为一个任务选路
+
+在创建世界和磁体前设置 `MUMAXPLUS_FFT_SPLIT`。程序可能在估计初始步长时就完成规划。切换策略后请重建模型。
+
+| 取值 | 用途 |
+|---|---|
+| `auto` | 默认。用本机计时比较候选，合格候选相对原生耗时降幅超过 5% 才切换。 |
+| `native` | 沿用 V16 的多维计划。适合避开首次分解搜索，或在显存紧张时作为对照。 |
+| `tiled` | 分块转置后，三分量合并为一批连续的外轴变换。 |
+| `strided` | 每个分量分别执行跨步外轴变换，不做全局转置。 |
+| `fused` | 仅用于物理厚度 8 层、补零后 16 层的体网格，在同一个内核执行外轴正变换、退磁张量乘法和逆变换。 |
+
+适用条件为铁磁体、同网格、开放边界、默认退磁核及启用的薄膜或三维实谱路径。非单例轴须补至两倍，物理尺寸仅含因子 2、3、5，x 在 4 至 2048 之间，y 在 4 至 1024 之间，z 为 1 或 4 至 32。自动搜索范围为 32768 至 262144 个物理单元，手动选择允许更小尺寸。已知不支持的模式、计划被拒或数值不合格时保留原生路径。异步运行错误会报告给调用者。
+
+```python
+import os
+os.environ["MUMAXPLUS_FFT_SPLIT"] = "auto"
+import mumaxplus as mx
+w = mx.World((3e-9,) * 3)
+m = mx.Ferromagnet(w, mx.Grid((128, 64, 8)))
+m.msat = 8e5
+m.magnetization = (0.6, 0, 0.8)
+m.demag_field.eval()
+print(mx._cpp.fft_split_info())
+```
+
+`fft_split_info()` 返回当前线程最近一次实谱规划快照。请核对 `fft_xyz`、`requested`、`selected` 和 `source`。选路结果仅在进程内按线程、设备及卷积尺寸缓存，`memory` 记录的 `probe_ms` 是原搜索耗时。V16 的网格尺寸磁盘缓存继续独立生效。`reused` 表示复用活跃的分解计划。`extra_bytes` 表示所选算法需要的额外实缓冲，`pool_extra_bytes` 表示内存池相对 V16 多预留的容量，均不含厂商计划内部空间及搜索峰值。五段事件中 T 的两次转置分别归到正向和逆向段，F 的外轴正逆变换归到中间段。
+
+### 复核报告数据
+
+在报告包或发布分支根目录使用 Python 3.10 及以上版本执行 `python -B test/metax/results/v0.17/check_release.py`，保留默认断言，无需 GPU。重算脚本从四份 JSON 和 [CUPTI 采集记录](test/metax/results/v0.17/profile/memory.csv) 检查计时、轨迹、选择结果和内存分配。进入 `reports/v0.17/`，对 `MuMaxPlus-MetaX-v0.17.tex` 连续运行两遍 XeLaTeX 可生成 PDF。
+
+[自动选择和后续对照](test/metax/results/v0.17/decision-analysis.csv)按同轮手动切换的各模式中位数比较。`relative_gap` 是所选路径耗时除以最快有效对照耗时再减 1。计时顺序与负载会影响比较。仅 CUDA 执行的[边界检查](test/metax/results/v0.17/cuda-edges.csv)可在仓库根目录重复，两份输出分别保存在新的构建目录。
+
+```bash
+for fp in SINGLE DOUBLE; do
+  MUMAXPLUS_FP_PRECISION="$fp" \
+  PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/CUDA/V17/$fp/src/bindings:$PWD" \
+    "${PYTHON:-python3}" -B test/metax/results/v0.17/edge_cases.py \
+      > "$MUMAXPLUS_BUILD_ROOT/edges-$fp.csv" || exit 1
+done
+```
+
+要重做 CUDA 分配测量，需先构建 CUDA 版 V16 和 V17 的两种精度，准备好 CUDA 12.8 和 CUPTI，按安装路径设定 `CUDA_HOME`、`CUPTI_ROOT`。输出文件须为新路径。
+
+```bash
+bash test/metax/results/v0.17/profile/profile_memory.sh \
+    "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/cupti-memory17.csv"
+```
+
 ## V0.16 双精度 FFT 计划、三维调优与工作区
 
 [开发报告](reports/v0.16/MuMaxPlus-MetaX-v0.16.pdf) · [LaTeX 源稿](reports/v0.16/MuMaxPlus-MetaX-v0.16.tex) · [版本计时](test/metax/results/v0.16/fft-summary.csv) · [三维候选](test/metax/results/v0.16/fft-trials.csv) · [计划和工作区](test/metax/results/v0.16/fft-plans.csv) · [256 步轨迹](test/metax/results/v0.16/fft-trajectory.csv)

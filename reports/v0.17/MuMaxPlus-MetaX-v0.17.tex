@@ -1,0 +1,801 @@
+% !TEX program = xelatex
+\documentclass[lang=cn,10pt]{elegantbook}
+
+\title{MuMax+ 沐曦移植开发报告}
+\subtitle{规则网格上的分解式 FFT、分块转置与批处理}
+\author{MuMax+ MetaX 独立移植项目}
+\institute{ymguo-phy/mumaxplusmetax}
+\date{2027 年 1 月 1 日}
+\version{0.17}
+\bioinfo{代码版本}{30a473a}
+\extrainfo{独立移植研究，非沐曦与 MuMax+ 官方联合发布。}
+\setcounter{tocdepth}{3}
+
+% 沐曦紫绿主版。微磁学示意图采用三维 Meron，独立标识为 mumux。
+% 主题色为 5C246A 与 4AB134，封面几何采用原版 ElegantBook。
+\definecolor{coverlinecolor}{HTML}{5C246A}
+\logo{mumux.pdf}
+\cover{Spin3D-Meron-PurpleGreen.png}
+
+\begin{document}
+\maketitle
+\frontmatter
+\tableofcontents
+\mainmatter
+
+\chapter{沐曦 C550 实测}
+\section{规则网格与参照组}
+在一张 16 GB C550 上，以 V0.16 为基线，A、C、D 三组的两种精度在六轮中均加快了完整步进和独立退磁场。
+收益最大的是单精度薄膜，步进和求场耗时分别下降 $24.28\%$ 和 $38.51\%$。
+B 的双精度汇总步进耗时增加 $9.39\%$，需要单独判断。
+
+\begin{table}[htbp]
+\centering
+\caption{物理网格及卷积尺寸。后文使用相同的字母标识}
+\begin{tabular}{clll}
+\toprule
+组 & 物理网格 & 补零后的 FFT 网格 & 验证重点 \\
+\midrule
+A & $128\times64\times8$  & $256\times128\times16$ & 八层融合 \\
+B & $96\times48\times12$ & $192\times96\times24$ & 非二次幂长度 \\
+C & $512\times256\times1$ & $1024\times512\times1$ & 二维薄膜 \\
+D & $128\times64\times16$ & $256\times128\times32$ & 外轴加倍 \\
+E & $105\times63\times9$ & 由原有调优器选择 & 不规则网格参照 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{完整积分步与独立退磁场}
+旧版为 V0.16，新版为 V0.17。表中每项为每版六轮、每轮 11 个样本的汇总中位数。
+胜轮按每轮中位数比较。求场列仅计一次退磁场求值，整步列包括积分器的其余计算。
+
+
+\begin{table}[htbp]
+\centering
+\caption{C550 默认设置的稳态耗时。时间用微秒，降幅用百分数，负值表示回退}
+\begin{tabular}{llrrrrrrrr}
+\toprule
+组 & 精度 & 旧步进 & 新步进 & 降幅 & 胜轮 & 旧求场 & 新求场 & 降幅 & 胜轮 \\
+\midrule
+A & FP32 & 1561.69 & 1270.20 & 18.66 & 6/6 & 184.41 & 138.03 & 25.15 & 6/6 \\
+B & FP32 & 1439.70 & 1415.96 & 1.65 & 4/6 & 162.07 & 164.17 & -1.29 & 1/6 \\
+C & FP32 & 2025.90 & 1533.97 & 24.28 & 6/6 & 218.86 & 134.59 & 38.51 & 6/6 \\
+D & FP32 & 2660.55 & 2458.40 & 7.60 & 6/6 & 338.28 & 307.96 & 8.96 & 6/6 \\
+E & FP32 & 1777.61 & 1793.66 & -0.90 & 1/6 & 220.78 & 222.70 & -0.87 & 1/6 \\
+A & FP64 & 2621.16 & 2165.98 & 17.37 & 6/6 & 346.00 & 263.09 & 23.96 & 6/6 \\
+B & FP64 & 2629.51 & 2876.46 & -9.39 & 2/6 & 353.28 & 384.18 & -8.75 & 2/6 \\
+C & FP64 & 3571.91 & 2765.05 & 22.59 & 6/6 & 432.15 & 321.81 & 25.53 & 6/6 \\
+D & FP64 & 4709.68 & 3860.33 & 18.03 & 6/6 & 704.41 & 516.11 & 26.73 & 6/6 \\
+E & FP64 & 3272.92 & 3074.77 & 6.05 & 3/6 & 465.65 & 424.49 & 8.84 & 4/6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+C 的双精度每步节省约 $0.81$ 毫秒。D 的双精度每步节省约 $0.85$ 毫秒，
+在四组规则网格中绝对节省最多。B 的单精度步进略快，单独求场略慢，六轮均使用原生变换。
+E 的两版在单精度都选 $210\times126\times18$，双精度都选 $216\times128\times18$。
+该组沿用原有不规则网格路径，双精度仅三轮步进更快。
+
+\clearpage
+\section{启动顺序能否改变结论}
+加速比为同一问题旧版耗时除以新版耗时。比值大于 1 时新版用时更少。
+下图给出四组规则网格各轮的整步结果。
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=0.53cm]
+\draw[black!15] (0.000,0.5)--(0.000,8.5) node[above,black,font=\small] {0.8};
+\draw[black!15] (2.675,0.5)--(2.675,8.5) node[above,black,font=\small] {1.0};
+\draw[black!15] (5.350,0.5)--(5.350,8.5) node[above,black,font=\small] {1.2};
+\draw[black!15] (8.025,0.5)--(8.025,8.5) node[above,black,font=\small] {1.4};
+\draw[black!15] (10.700,0.5)--(10.700,8.5) node[above,black,font=\small] {1.6};
+\draw[black,dashed] (2.675,0.5)--(2.675,8.5);
+\node[left,font=\small] at (0,8) {FP32 A};
+\draw[teal!80!black!55] (5.334,8) -- (5.868,8);
+\draw[teal!80!black,fill=teal!80!black] (5.334,7.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (5.422,7.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (5.868,7.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (5.728,8.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (5.811,8.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (5.782,8.22) circle (1.35pt);
+\draw[black,line width=1pt] (5.744,7.7)--(5.744,8.3);
+\node[left,font=\small] at (0,7) {FP32 B};
+\draw[teal!80!black!55] (2.590,7) -- (3.419,7);
+\draw[teal!80!black,fill=teal!80!black] (2.590,6.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.778,6.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (2.687,6.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (3.419,7.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (2.625,7.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.691,7.22) circle (1.35pt);
+\draw[black,line width=1pt] (2.899,6.7)--(2.899,7.3);
+\node[left,font=\small] at (0,6) {FP32 C};
+\draw[teal!80!black!55] (6.676,6) -- (7.283,6);
+\draw[teal!80!black,fill=teal!80!black] (6.970,5.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (6.840,5.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (6.676,5.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (6.985,6.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (7.051,6.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (7.283,6.22) circle (1.35pt);
+\draw[black,line width=1pt] (6.964,5.7)--(6.964,6.3);
+\node[left,font=\small] at (0,5) {FP32 D};
+\draw[teal!80!black!55] (3.660,5) -- (3.895,5);
+\draw[teal!80!black,fill=teal!80!black] (3.827,4.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (3.666,4.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (3.660,4.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (3.836,5.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (3.895,5.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (3.766,5.22) circle (1.35pt);
+\draw[black,line width=1pt] (3.775,4.7)--(3.775,5.3);
+\node[left,font=\small] at (0,4) {FP64 A};
+\draw[violet!80!black!55] (5.095,4) -- (7.674,4);
+\draw[violet!80!black,fill=violet!80!black] (5.924,3.77) circle (1.35pt);
+\draw[violet!80!black,fill=white] (7.674,3.87) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (7.306,3.96) circle (1.35pt);
+\draw[violet!80!black,fill=white] (7.492,4.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (5.095,4.13) circle (1.35pt);
+\draw[violet!80!black,fill=white] (7.181,4.22) circle (1.35pt);
+\draw[black,line width=1pt] (5.486,3.7)--(5.486,4.3);
+\node[left,font=\small] at (0,3) {FP64 B};
+\draw[violet!80!black!55] (1.396,3) -- (3.416,3);
+\draw[violet!80!black,fill=violet!80!black] (1.673,2.77) circle (1.35pt);
+\draw[violet!80!black,fill=white] (2.587,2.87) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (2.646,2.96) circle (1.35pt);
+\draw[violet!80!black,fill=white] (3.416,3.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (1.396,3.13) circle (1.35pt);
+\draw[violet!80!black,fill=white] (3.172,3.23) circle (1.35pt);
+\draw[black,line width=1pt] (1.527,2.7)--(1.527,3.3);
+\node[left,font=\small] at (0,2) {FP64 C};
+\draw[violet!80!black!55] (5.478,2) -- (9.008,2);
+\draw[violet!80!black,fill=violet!80!black] (6.608,1.77) circle (1.35pt);
+\draw[violet!80!black,fill=white] (6.766,1.86) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (9.008,1.96) circle (1.35pt);
+\draw[violet!80!black,fill=white] (6.677,2.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (5.478,2.13) circle (1.35pt);
+\draw[violet!80!black,fill=white] (7.066,2.23) circle (1.35pt);
+\draw[black,line width=1pt] (6.578,1.7)--(6.578,2.3);
+\node[left,font=\small] at (0,1) {FP64 D};
+\draw[violet!80!black!55] (3.532,1) -- (6.649,1);
+\draw[violet!80!black,fill=violet!80!black] (4.444,0.78) circle (1.35pt);
+\draw[violet!80!black,fill=white] (4.851,0.86) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (6.649,0.95) circle (1.35pt);
+\draw[violet!80!black,fill=white] (4.354,1.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (3.532,1.14) circle (1.35pt);
+\draw[violet!80!black,fill=white] (4.610,1.23) circle (1.35pt);
+\draw[black,line width=1pt] (5.618,0.7)--(5.618,1.3);
+\end{tikzpicture}
+\caption{C550 六轮整步加速比。实心点为 V0.16 先运行，空心点为 V0.17 先运行。竖虚线标示等速，短黑线标示汇总比值。各点纵向错开以便辨认。}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{C550 整步加速比。分组列按先运行的版本划分，末两列逐一剔除一轮}
+\begin{tabular}{llrrrrr}
+\toprule
+组 & 精度 & 全部 & 旧版先 & 新版先 & 最小值 & 最大值 \\
+\midrule
+A & FP32 & 1.229 & 1.230 & 1.228 & 1.227 & 1.231 \\
+B & FP32 & 1.017 & 1.003 & 1.024 & 1.009 & 1.019 \\
+C & FP32 & 1.321 & 1.310 & 1.325 & 1.312 & 1.324 \\
+D & FP32 & 1.082 & 1.082 & 1.081 & 1.080 & 1.085 \\
+E & FP32 & 0.991 & 0.985 & 0.996 & 0.987 & 0.994 \\
+A & FP64 & 1.210 & 1.186 & 1.366 & 1.220 & 1.345 \\
+B & FP64 & 0.914 & 0.905 & 1.021 & 0.911 & 0.935 \\
+C & FP64 & 1.292 & 1.304 & 1.332 & 1.212 & 1.369 \\
+D & FP64 & 1.220 & 1.214 & 1.141 & 1.081 & 1.229 \\
+E & FP64 & 1.064 & 1.015 & 0.999 & 0.915 & 1.106 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A、C、D 在两种启动顺序下的步进加速比都大于 1。任意去掉一轮后仍保留正收益。
+双精度 B 在 V0.16 先启动的三轮中汇总比值为 0.905，顺序倒转后为 1.021。
+E 的双精度结果也存在顺序反转，不能据此推断新分解策略能加速不规则尺寸。
+
+\clearpage
+\section{自动选路与首次使用代价}
+N 表示原生多维变换，T 表示分块转置后连续批处理，S 表示跨步批处理，F 表示八层融合。
+字母后的数字为六轮中选用该路径的次数。试选列为分解路径搜索时长的中位数。
+首用含创建模型和第一次求场。次模表示保留第一个模型时建立同形第二个模型并首次求场。
+
+
+\begin{table}[htbp]
+\centering
+\caption{C550 所选路径和首次使用时间。时间用毫秒，回收列用步数}
+\begin{tabular}{lllrrrrrr}
+\toprule
+组 & 精度 & 选择 & 试选 & 旧首用 & 新首用 & 回收 & 旧次模 & 新次模 \\
+\midrule
+A & FP32 & F6 & 30.51 & 53.56 & 84.67 & 107 & 36.51 & 37.84 \\
+B & FP32 & N6 & 15.99 & 33.64 & 49.39 & 664 & 31.18 & 31.14 \\
+C & FP32 & T6 & 13.64 & 73.74 & 78.99 & 11 & 63.66 & 64.41 \\
+D & FP32 & T6 & 23.39 & 66.95 & 91.76 & 123 & 65.91 & 67.57 \\
+A & FP64 & F6 & 42.04 & 53.90 & 97.24 & 96 & 39.28 & 39.33 \\
+B & FP64 & N3/T3 & 26.76 & 36.39 & 63.77 & -- & 33.16 & 33.26 \\
+C & FP64 & T6 & 27.65 & 80.85 & 98.40 & 22 & 68.16 & 67.73 \\
+D & FP64 & T6 & 36.24 & 73.36 & 110.49 & 44 & 72.12 & 71.81 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A 在两种精度下都选 F，C 和 D 均选 T。双精度 A、C、D 分别约 96、22、44 步收回首用差额。
+单精度 B 保留原生，表内的 664 步来自很小的计时差值，不能作为分解加速的证据。
+双精度共有 21 次分解路径选择，第二个模型全部复用活跃的分解计划。
+另三次选择保留了原生路径。
+\subsection{强制切换路径}
+下面只比较 V0.17 内显式切换策略的结果，以同一轮 N 的耗时作分子。
+每轮在同一进程新建不同模型，轮换测量顺序。分解路径若被拒绝，按实际记录剔除该轮。
+表内 T、S、F 的比值都针对原生模式，不能直接当作相对 V0.16 的收益。
+
+\begin{table}[htbp]
+\centering
+\caption{C550 固定网格、手动选路相对原生的加速比。空缺表示不适用或无有效样本}
+\begin{tabular}{llrrrrrr}
+\toprule
+组 & 精度 & T 步进 & T 求场 & S 步进 & S 求场 & F 步进 & F 求场 \\
+\midrule
+A & FP32 & 0.909 & 0.857 & 0.711 & 0.620 & 1.244 & 1.326 \\
+B & FP32 & 0.889 & 0.842 & 0.670 & 0.579 & -- & -- \\
+C & FP32 & 1.339 & 1.627 & 0.951 & 0.887 & -- & -- \\
+D & FP32 & 1.092 & 1.119 & 0.880 & 0.828 & -- & -- \\
+A & FP64 & 1.053 & 0.930 & 0.865 & 0.739 & 1.379 & 1.435 \\
+B & FP64 & 1.055 & 1.017 & 0.827 & 0.748 & -- & -- \\
+C & FP64 & 1.343 & 1.483 & 0.771 & 0.719 & -- & -- \\
+D & FP64 & 1.155 & 1.179 & 1.016 & 1.004 & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+在单精度 C 上，T 的独立求场加速比达 1.627。在双精度 A 上，F 的步进加速比达 1.379。
+S 在单精度四组中都慢于 N，双精度也仅在 D 上略快。A 以外的网格不支持 F。
+全部手动对照均执行了所请求路径。
+自动选中的策略在同轮稍后测量的 24 次整步比较中，单精度 24 次、双精度 21 次最快。
+独立求场对应为 23 次和 20 次。
+
+\clearpage
+\section{为什么十二层网格需要复测}
+B 组的两个问题必须分开看。第一，使用默认配置时，新版能否加快整步。
+第二，固定在 V0.17 内，强制转置与走原生相比是否更快。
+主对照在独立进程中运行两个版本，手动对照则在同一个 V0.17 进程中重建磁体、交替策略。
+二者的参照不同。
+
+\begin{table}[htbp]
+\centering
+\caption{C550 双精度 B 逐轮记录。试选与步进用微秒，降幅用百分数。最后一列为同版步进比}
+\begin{tabular}{rllrrrrrr}
+\toprule
+轮 & 先运行 & 路径 & N 试选 & T 试选 & 旧步进 & 新步进 & 降幅 & N/T \\
+\midrule
+1 & V16 & N & 357.83 & 389.40 & 2617.88 & 2829.98 & -8.10 & 1.045 \\
+2 & V17 & N & 359.82 & 372.28 & 2945.54 & 2965.03 & -0.66 & 1.054 \\
+3 & V16 & N & 407.14 & 387.58 & 2957.15 & 2963.54 & -0.22 & 1.060 \\
+4 & V17 & T & 368.76 & 339.56 & 2619.22 & 2481.68 & 5.25 & 1.508 \\
+5 & V16 & T & 388.77 & 347.33 & 2603.72 & 2879.02 & -10.57 & 1.032 \\
+6 & V17 & T & 406.47 & 337.62 & 2984.46 & 2877.47 & 3.58 & 1.059 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{汇总耗时与逐轮结果}
+前三轮都选 N。第三轮 T 在试选中只减少约 $4.8\%$，未超过 $5\%$ 门槛。
+后三轮都选 T，其中两轮加快，另一次慢 $10.57\%$。六轮整体只有两轮加快。
+V0.16 的每轮中位数可分成两组，三轮约为 2.604 至 2.619 毫秒，另外三轮约为 2.946 至 2.984 毫秒。
+按全部 66 个样本分别求中位数，V0.16 为 2.630 毫秒，V0.17 为 2.876 毫秒。
+
+若先对每轮两版中位耗时取比，再对六个比值取中位数，结果约为 0.996。
+两种统计量对应不同问题。汇总口径下 $9.39\%$ 的回退必须保留，
+同时逐轮记录表明不能将该幅度视作每次运行的固定代价。
+
+\subsection{对实际计算的建议}
+后续同进程对照中，T 的整步六轮都快于 N，汇总加速比为 1.055，
+但这无法证明直接指定 T 就能消除跨版本回退。
+本轮没有能将波动归因到频率、资源竞争或单一库函数的遥测数据。
+对 $96\times48\times12$ 双精度生产任务，保留 V0.16 作为参照。
+对同一初态和目标步数分别测量原生及转置，优先检查完整运行时间。
+
+下一轮可在试选结果接近门槛时交替测量 N 和 T，加入少量实际求场样本，
+另用独立进程验证选路是否稳定。对一次性短任务，可用
+\texttt{MUMAXPLUS\_FFT\_SPLIT=native} 避免搜索开销。
+
+
+\clearpage
+\section{求场时间花在哪里}
+
+\begin{table}[htbp]
+\centering
+\caption{C550 双精度独立求场的设备事件中位数，单位为微秒}
+\begin{tabular}{llrrrrrr}
+\toprule
+组 & 模式 & 填充 & 正向 & 中间段 & 逆向 & 裁剪 & 总计 \\
+\midrule
+A & N & 57.34 & 168.96 & 73.22 & 173.06 & 51.33 & 528.97 \\
+A & T & 52.74 & 179.84 & 72.19 & 145.79 & 50.43 & 503.04 \\
+A & S & 53.63 & 249.73 & 73.22 & 224.00 & 51.20 & 674.94 \\
+A & F & 53.38 & 107.26 & 79.49 & 99.58 & 50.18 & 399.87 \\
+B & N & 55.68 & 174.85 & 70.02 & 184.83 & 52.22 & 552.19 \\
+B & T & 52.35 & 194.43 & 69.50 & 156.93 & 50.69 & 535.30 \\
+B & S & 52.99 & 279.04 & 97.79 & 249.22 & 52.35 & 791.81 \\
+C & N & 57.09 & 205.06 & 70.27 & 198.78 & 53.12 & 598.27 \\
+C & T & 56.32 & 143.49 & 69.89 & 139.26 & 52.48 & 470.66 \\
+C & S & 54.02 & 265.86 & 97.92 & 259.97 & 80.77 & 743.04 \\
+D & N & 65.92 & 276.61 & 122.24 & 300.42 & 77.57 & 873.22 \\
+D & T & 58.62 & 267.78 & 133.50 & 222.21 & 53.50 & 753.79 \\
+D & S & 58.88 & 350.46 & 144.00 & 315.52 & 92.42 & 968.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A 的 F 把两个方向的 16 点外轴运算移入中间段。正向段由 168.96 降到 107.26 微秒，
+逆向由 173.06 降到 99.58 微秒。C 的 T 在正、逆两个方向均缩短了用时。
+记录事件会改变计时。例如 A 的 N 在此处合计约 529 微秒，明显高于主对照的无事件求场时间。
+因此版本收益一律按无事件的主机计时计算。
+\section{数值验证与适用范围}
+
+\begin{table}[htbp]
+\centering
+\caption{C550 误差最大值。场差用 T，磁化列取分量绝对差，能量按基线峰值归一化}
+\begin{tabular}{lrrrrrr}
+\toprule
+精度 & 场差 & 主测磁化 & 主测能量 & 轨迹磁化 & 轨迹能量 & 消融磁化 \\
+\midrule
+FP32 & $1.79\times10^{-7}$ & $1.79\times10^{-7}$ & $1.57\times10^{-7}$ & $8.34\times10^{-7}$ & $7.82\times10^{-8}$ & $1.79\times10^{-7}$ \\
+FP64 & $4.44\times10^{-16}$ & $3.33\times10^{-16}$ & $1.61\times10^{-16}$ & $1.44\times10^{-15}$ & $1.61\times10^{-16}$ & $3.33\times10^{-16}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+C550 使用 MACA 3.10.2、mxcc 1.0.0、Python 3.12.3 和环境内的 mcFFT。
+单精度专项 238 项通过。每种精度下，V0.16 通过 339 项回归，V0.17 通过 372 项。
+两版的 524288 点长线变换首尾脉冲最大场差均为单精度 $2.98\times10^{-8}$ T、
+双精度 $3.33\times10^{-16}$ T。消融磁化列以同一版本原生路径为参照。
+对照仅覆盖这张卡和当前软件栈。
+
+
+\chapter{分解式卷积的实现}
+\section{从物理网格中找出可以省去的变换}
+在开放边界的自退磁场计算中，磁化强度在物理区域以外为零。
+按 V0.16 的实谱路径，把零位移放至核数组开头。三维网格补零后尺寸为
+$(L_x,L_y,L_z)=(2n_x,2n_y,2n_z)$。第一步只对物理区域所在的 $n_z$ 层逐层做
+二维实到复变换，另外 $n_z$ 层即使变换也只能得到零。逆变换时同理，只需为最终读回的前
+$n_z$ 层做二维复到实变换。中间的 $z$ 向变换始终采用完整长度 $2n_z$，
+保留层间磁偶极相互作用。薄膜把同一思路用于 $y$ 方向，内部变换只沿 $x$ 进行。
+
+设外轴长度为 $L$，占用层数为 $h=L/2$，每层实元素数为 $P$，每层半谱元素数为 $B$。
+三维与薄膜分别有
+\begin{align}
+ P_{\rm 3D}&=L_xL_y,& B_{\rm 3D}&=(L_x/2+1)L_y,&L_{\rm 3D}&=L_z,\\
+ P_{\rm 2D}&=L_x,& B_{\rm 2D}&=L_x/2+1,&L_{\rm 2D}&=L_y.
+\end{align}
+每个分量的有效实数据距离由 $LP$ 缩为 $hP$。虽然内层变换数减半，外层变换、
+六系数或四系数的张量乘法仍然存在，完整步进也包含其他算子。不能用层数之比估算整步加速比。
+
+\section{批次与调用次数}
+下表以 A 组为例。实空间为 $128\times64\times8$，FFT 网格为 $256\times128\times16$，
+每层有 $B=16512$ 个复数频点。三个分量共需处理 $49536$ 条外轴频线。
+
+\begin{table}[htbp]
+\centering
+\caption{一次正向计算的库调用。表内为批大小乘调用次数，逆向对称}
+\begin{tabular}{llll}
+\toprule
+路径 & 实到复 & 外轴复到复 & 中间数据排列 \\
+\midrule
+N 原生 & $3\times1$，三维 & 库内处理 & 原生半谱 \\
+S 跨步 & $8\times3$，二维 & $16512\times3$ & 层在前，频线跨步 \\
+T 转置 & $24\times1$，二维 & $49536\times1$ & 频线在前，外轴连续 \\
+F 融合 & $24\times1$，二维 & 融合内核 & 片上交换 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\clearpage
+\section{显式转置与跨步读取}
+跨步路径按分量分开执行。输入各分量的 $h$ 层频谱直接写入完整谱的前半段，
+把相应的后半段清零。外轴计划设置元素步长 $B$ 和批次距离 1。
+这样省去了独立的全局转置，但同一条频线上的两个相邻样本相隔整个平面，
+每个方向还需分三次调用内层和外层变换。
+
+转置路径将三个分量的有效层合成批大小为 $3h$ 的计划。每个分量先按
+$[h,B]$ 写入，随后通过分块转置改为 $[B,L]$，后半段补零。逆向转置直接丢弃不用的层。
+每个线程块采用 $32\times8$ 个线程，搬运 $32\times32$ 个复数或系数对，
+共享内存行跨度为 33。边缘线程参与块内同步，读写时分别检查范围。
+规划时对退磁张量做一次相同置换，之后可直接按频率线性地址进行乘法。
+
+\section{把八层问题的外轴变换融合到谱乘中}
+八层磁体的外轴长度为 16。以单条频线输入 $a_z$ 为例，令
+$W_m=\exp(-2\pi{\rm i}/m)$，$z=r+4t$，$k=q+4p$，其中 $r,t,q,p$ 都取 0 至 3。
+未归一化的正向变换可分解为
+\begin{equation}
+ A_{q+4p}=\sum_{r=0}^{3} W_4^{rp}W_{16}^{rq}
+               \sum_{t=0}^{3}a_{r+4t}W_4^{tq}.
+\end{equation}
+第一层蝶形的四个输入为 $(a_r,a_{r+4},0,0)$。只需两次有效加载。
+每块并行处理 32 个相邻的平面频点，每条线由四个线程协作。
+第一次共享内存交换后，每个线程负责同一个 $q$ 的四个频率，
+计算三个磁化分量的频谱，并用原有六个实张量系数完成矩阵乘法。
+第二次交换把结果送回负责物理层的线程，逆变换只写出前八层。
+正逆变换均不额外归一化，沿用张量已有的 $-\mu_0/(LP)$ 缩放。
+
+这条路径在同一内核内完成两次外轴变换及中间谱乘。共享数组为
+$3\times4\times4\times32$ 个复数，单精度每块 12 KiB，双精度每块 24 KiB。
+额外的寄存器与共享内存需求可能限制并行度，最终选择以设备实测为准。
+
+\clearpage
+\section{自动选择与正确性检查}
+默认仅处理铁磁体、同网格开放边界、默认核参数和实谱专用路径。
+物理轴长均只能含 2、3、5 三种质因子，$4\leq n_x\leq2048$，
+$4\leq n_y\leq1024$，$n_z=1$ 或 $4\leq n_z\leq32$。
+自动试选规模为 32768 至 262144 个物理单元，且各非单例轴正好补至两倍。
+强制候选可以测试更小的模型。若已有调优选出了其他卷积尺寸，仍沿用旧的变换路径。
+
+\begin{enumerate}
+\item 使用完整多维计划构造退磁张量。以三组不同位置、不同振幅的分量脉冲为输入，
+先用原生计划生成参考场。对每个分解候选，在所有保留平面上逐点检查三个分量。
+单精度、双精度的绝对场差上限分别为 $2\times10^{-5}$ T 和 $10^{-11}$ T。
+\item 原生及通过检查的候选各预热一次，计五组，每组三次后同步，取单次耗时中位数。
+计时包括重写脉冲、变换、排列和谱乘，不含真实材料读取、最终裁剪及 LLG 力矩。
+候选必须比原生快超过 $5\%$ 才能替换它。
+\item 若内存预检不通过、计划创建被拒或试算校验失败，放弃相应候选。
+异步设备错误或正式执行中的错误继续向调用者报告。已有模型在规划后保持所选路径。
+\end{enumerate}
+
+\section{执行计划、临时空间和生命周期}
+在同一线程及设备内，按实际卷积三轴缓存至多 64 份选择结果。该记录随进程结束而失效。
+V0.16 的不规则网格补零尺寸仍由独立的磁盘缓存管理。
+双精度下，同一设备、流和布局的活跃执行器可共享原生计划对，再按模式复用分解计划。
+计划表只保留弱引用，互斥锁覆盖共享频谱的提交区间。各个模型保留自己的张量。
+
+内存池按申请字节数精确匹配。自动和转置策略对合格网格统一为建核及稳态计算预留
+$6LB$ 个实数位置。完成内层正变换后，实缓冲可以重作转置后的复数工作区。
+相对原有 $3LP$ 个实数只多 $3L(2B-P)$ 个位置。融合和跨步模式可在更小的有效区域工作，
+显式指定时复用原有容量。诊断项 \texttt{extra\_bytes} 仅计所选路径净需增加的容量，\texttt{pool\_extra\_bytes} 记录实际多预留的字节数。以上只描述一个实缓冲。首次试选还要容纳基准、候选和张量置换，
+库内部也可能为新计划另行分配空间。
+
+
+\chapter{CUDA 交叉验证}
+\section{同一代码在另一款设备上的表现}
+本地在 RTX 5070 Ti 上用 CUDA 12.8 复测。四个规则网格的双精度步进耗时下降
+$22.82\%$ 至 $38.35\%$，独立场计算下降 $24.98\%$ 至 $43.14\%$，
+每组两项均为六轮全胜。单精度的收益集中在 A 的融合内核上。
+
+\begin{table}[htbp]
+\centering
+\caption{RTX 5070 Ti 默认设置的稳态耗时。时间用微秒，降幅用百分数，负值表示回退}
+\begin{tabular}{llrrrrrrrr}
+\toprule
+组 & 精度 & 旧步进 & 新步进 & 降幅 & 胜轮 & 旧求场 & 新求场 & 降幅 & 胜轮 \\
+\midrule
+A & FP32 & 779.96 & 600.60 & 23.00 & 6/6 & 92.87 & 65.64 & 29.32 & 6/6 \\
+B & FP32 & 823.38 & 778.42 & 5.46 & 4/6 & 97.26 & 93.78 & 3.58 & 4/6 \\
+C & FP32 & 840.41 & 847.42 & -0.83 & 3/6 & 82.39 & 77.79 & 5.59 & 3/6 \\
+D & FP32 & 1191.84 & 1196.53 & -0.39 & 4/6 & 136.39 & 133.26 & 2.30 & 5/6 \\
+E & FP32 & 826.10 & 783.53 & 5.15 & 5/6 & 100.93 & 94.59 & 6.28 & 5/6 \\
+A & FP64 & 3517.42 & 2168.51 & 38.35 & 6/6 & 517.99 & 294.55 & 43.14 & 6/6 \\
+B & FP64 & 3374.34 & 2574.03 & 23.72 & 6/6 & 492.77 & 369.68 & 24.98 & 6/6 \\
+C & FP64 & 4183.86 & 3229.24 & 22.82 & 6/6 & 549.24 & 395.47 & 28.00 & 6/6 \\
+D & FP64 & 7082.21 & 4929.98 & 30.39 & 6/6 & 1075.68 & 685.43 & 36.28 & 6/6 \\
+E & FP64 & 3877.47 & 3887.71 & -0.26 & 3/6 & 576.85 & 586.83 & -1.73 & 1/6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+单精度 C 六轮都保留原生路径，整步耗时增加 $0.83\%$。单精度 D 增加 $0.39\%$，
+剔除单轮时两组比值都能跨过 1。E 未使用新分解。单精度两版分别选择
+$216\times128\times20$ 和 $216\times128\times18$，双精度两版均选
+$216\times128\times18$。E 的差异不能用来量化分解式 FFT 的效果。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=0.53cm]
+\draw[black!15] (0.000,0.5)--(0.000,8.5) node[above,black,font=\small] {0.8};
+\draw[black!15] (2.140,0.5)--(2.140,8.5) node[above,black,font=\small] {1.0};
+\draw[black!15] (4.280,0.5)--(4.280,8.5) node[above,black,font=\small] {1.2};
+\draw[black!15] (6.420,0.5)--(6.420,8.5) node[above,black,font=\small] {1.4};
+\draw[black!15] (8.560,0.5)--(8.560,8.5) node[above,black,font=\small] {1.6};
+\draw[black!15] (10.700,0.5)--(10.700,8.5) node[above,black,font=\small] {1.8};
+\draw[black,dashed] (2.140,0.5)--(2.140,8.5);
+\node[left,font=\small] at (0,8) {FP32 A};
+\draw[teal!80!black!55] (3.174,8) -- (6.705,8);
+\draw[teal!80!black,fill=teal!80!black] (4.321,7.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (6.018,7.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (3.174,7.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (6.268,8.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (3.621,8.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (6.705,8.22) circle (1.35pt);
+\draw[black,line width=1pt] (5.335,7.7)--(5.335,8.3);
+\node[left,font=\small] at (0,7) {FP32 B};
+\draw[teal!80!black!55] (1.537,7) -- (4.135,7);
+\draw[teal!80!black,fill=teal!80!black] (1.537,6.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (3.476,6.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (1.861,6.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.681,7.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (4.135,7.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (3.781,7.22) circle (1.35pt);
+\draw[black,line width=1pt] (2.758,6.7)--(2.758,7.3);
+\node[left,font=\small] at (0,6) {FP32 C};
+\draw[teal!80!black!55] (1.592,6) -- (2.572,6);
+\draw[teal!80!black,fill=teal!80!black] (1.700,5.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.572,5.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (2.169,5.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (1.653,6.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (1.592,6.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.348,6.22) circle (1.35pt);
+\draw[black,line width=1pt] (2.051,5.7)--(2.051,6.3);
+\node[left,font=\small] at (0,5) {FP32 D};
+\draw[teal!80!black!55] (1.984,5) -- (2.275,5);
+\draw[teal!80!black,fill=teal!80!black] (2.234,4.78) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.075,4.87) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (2.142,4.96) circle (1.35pt);
+\draw[teal!80!black,fill=white] (1.984,5.04) circle (1.35pt);
+\draw[teal!80!black,fill=teal!80!black] (2.191,5.13) circle (1.35pt);
+\draw[teal!80!black,fill=white] (2.275,5.22) circle (1.35pt);
+\draw[black,line width=1pt] (2.098,4.7)--(2.098,5.3);
+\node[left,font=\small] at (0,4) {FP64 A};
+\draw[violet!80!black!55] (8.520,4) -- (9.428,4);
+\draw[violet!80!black,fill=violet!80!black] (8.829,3.77) circle (1.35pt);
+\draw[violet!80!black,fill=white] (8.815,3.87) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (8.784,3.96) circle (1.35pt);
+\draw[violet!80!black,fill=white] (8.675,4.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (8.520,4.13) circle (1.35pt);
+\draw[violet!80!black,fill=white] (9.428,4.22) circle (1.35pt);
+\draw[black,line width=1pt] (8.796,3.7)--(8.796,4.3);
+\node[left,font=\small] at (0,3) {FP64 B};
+\draw[violet!80!black!55] (5.174,3) -- (5.785,3);
+\draw[violet!80!black,fill=violet!80!black] (5.174,2.77) circle (1.35pt);
+\draw[violet!80!black,fill=white] (5.785,2.87) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (5.391,2.96) circle (1.35pt);
+\draw[violet!80!black,fill=white] (5.614,3.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (5.283,3.13) circle (1.35pt);
+\draw[violet!80!black,fill=white] (5.563,3.23) circle (1.35pt);
+\draw[black,line width=1pt] (5.467,2.7)--(5.467,3.3);
+\node[left,font=\small] at (0,2) {FP64 C};
+\draw[violet!80!black!55] (4.827,2) -- (5.532,2);
+\draw[violet!80!black,fill=violet!80!black] (5.248,1.77) circle (1.35pt);
+\draw[violet!80!black,fill=white] (5.054,1.86) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (4.827,1.96) circle (1.35pt);
+\draw[violet!80!black,fill=white] (5.380,2.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (5.011,2.13) circle (1.35pt);
+\draw[violet!80!black,fill=white] (5.532,2.23) circle (1.35pt);
+\draw[black,line width=1pt] (5.303,1.7)--(5.303,2.3);
+\node[left,font=\small] at (0,1) {FP64 D};
+\draw[violet!80!black!55] (6.475,1) -- (7.775,1);
+\draw[violet!80!black,fill=violet!80!black] (7.009,0.78) circle (1.35pt);
+\draw[violet!80!black,fill=white] (7.234,0.86) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (7.009,0.95) circle (1.35pt);
+\draw[violet!80!black,fill=white] (7.775,1.04) circle (1.35pt);
+\draw[violet!80!black,fill=violet!80!black] (6.475,1.14) circle (1.35pt);
+\draw[violet!80!black,fill=white] (6.934,1.23) circle (1.35pt);
+\draw[black,line width=1pt] (6.811,0.7)--(6.811,1.3);
+\end{tikzpicture}
+\caption{RTX 5070 Ti 六轮整步加速比。实心点为 V0.16 先运行，空心点为 V0.17 先运行。竖虚线标示等速，短黑线标示汇总比值。各点纵向错开以便辨认。}
+\end{figure}
+
+\clearpage
+\section{首次使用与独立选路}
+
+\begin{table}[htbp]
+\centering
+\caption{RTX 5070 Ti 所选路径和首次使用时间。时间用毫秒，回收列用步数}
+\begin{tabular}{lllrrrrrr}
+\toprule
+组 & 精度 & 选择 & 试选 & 旧首用 & 新首用 & 回收 & 旧次模 & 新次模 \\
+\midrule
+A & FP32 & F6 & 17.27 & 139.77 & 162.22 & 126 & 22.90 & 23.18 \\
+B & FP32 & N5/T1 & 12.61 & 19.97 & 32.77 & 285 & 17.68 & 17.84 \\
+C & FP32 & N6 & 10.88 & 27.77 & 39.71 & -- & 26.73 & 26.28 \\
+D & FP32 & N5/T1 & 14.76 & 33.37 & 48.03 & -- & 33.89 & 34.10 \\
+A & FP64 & F6 & 39.21 & 147.39 & 188.97 & 31 & 23.16 & 21.88 \\
+B & FP64 & T6 & 31.15 & 23.30 & 56.97 & 43 & 19.60 & 19.42 \\
+C & FP64 & T6 & 31.99 & 35.21 & 68.56 & 35 & 28.62 & 27.96 \\
+D & FP64 & T6 & 51.50 & 41.46 & 92.59 & 24 & 37.15 & 35.40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+表中 A 的双精度首用增加约 $41.58$ 毫秒，每步节省约 $1.35$ 毫秒，
+预计约 31 步收回。B、C、D 的对应估算为 43、35 和 24 步。
+B 的单精度仅一轮选择 T，另外五轮保留 N。即使汇总加速比高于 1，
+也不能将全部改善归于 T。
+
+
+\begin{table}[htbp]
+\centering
+\caption{RTX 5070 Ti 固定网格、手动选路相对原生的加速比。空缺表示不适用或无有效样本}
+\begin{tabular}{llrrrrrr}
+\toprule
+组 & 精度 & T 步进 & T 求场 & S 步进 & S 求场 & F 步进 & F 求场 \\
+\midrule
+A & FP32 & 0.920 & 0.874 & 0.632 & 0.536 & 1.329 & 1.421 \\
+B & FP32 & 0.914 & 0.862 & 0.616 & 0.542 & -- & -- \\
+C & FP32 & 1.028 & 0.848 & 0.693 & 0.556 & -- & -- \\
+D & FP32 & 0.955 & 1.050 & 0.704 & 0.631 & -- & -- \\
+A & FP64 & 1.470 & 1.557 & 1.273 & 1.320 & 1.651 & 1.752 \\
+B & FP64 & 1.310 & 1.341 & 1.120 & 1.119 & -- & -- \\
+C & FP64 & 1.298 & 1.400 & 1.173 & 1.226 & -- & -- \\
+D & FP64 & 1.496 & 1.560 & 1.400 & 1.434 & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A 的双精度固定为 F 时，步进加速比为 1.651，求场为 1.752。T 在双精度四组中均快于 S。
+单精度固定为 S 时四组全部慢于原生，最大差异出现在 A 的独立求场。
+在后续对照中，自动选中的双精度路径在 24 次独立求场比较中均用时最短，整步为 23 次。单精度分别为 19 次和 18 次。
+
+\section{数值一致性}
+
+\begin{table}[htbp]
+\centering
+\caption{RTX 5070 Ti 误差最大值。场差用 T，磁化列取分量绝对差，能量按基线峰值归一化}
+\begin{tabular}{lrrrrrr}
+\toprule
+精度 & 场差 & 主测磁化 & 主测能量 & 轨迹磁化 & 轨迹能量 & 消融磁化 \\
+\midrule
+FP32 & $2.92\times10^{-7}$ & $1.79\times10^{-7}$ & $7.83\times10^{-8}$ & $7.75\times10^{-7}$ & $7.82\times10^{-8}$ & $2.38\times10^{-7}$ \\
+FP64 & $2.22\times10^{-16}$ & $3.33\times10^{-16}$ & 0 & $1.67\times10^{-15}$ & $1.46\times10^{-16}$ & $3.33\times10^{-16}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+两种精度分别通过 V0.16 的 339 项和 V0.17 的 372 项回归。
+各版本和精度组合另通过 81 项上游退磁场与周期边界测试。
+两版均通过 262144 格长线两端的独立脉冲对照，变换长度为 524288。
+
+另用 21 组尺寸逐一指定 T、S、F。每种精度有 33 次实际分解、30 次按条件回退。
+涵盖不完整分块、长轴上限、超限网格和三层薄体。与原生路径比较，单精度最大场差
+$1.49\times10^{-7}$ T，双精度为 $6.66\times10^{-16}$ T。
+
+\clearpage
+\section{计划增加的显存开销}
+采用 CUDA 12.8 的 CUPTI \texttt{MEMORY2} 记录设备分配与释放，以地址配对，
+汇总各阶段结束时仍有效的分配以及阶段内峰值。每种精度、网格、策略各运行三个独立进程。
+四组都测 V0.16、V0.17 的 N、S、T 和自动模式，A 另测 F。共 126 个进程，
+每进程先记录上下文，再在冷、暖两轮中各记录六个阶段，共 1638 个检查点。
+
+\begin{table}[htbp]
+\centering
+\caption{CUDA 自动模式的设备内存分配，单位为 MiB。每个数为三进程中位数}
+\begin{tabular}{llrrrrr}
+\toprule
+组 & 精度 & 旧首模峰值 & 新首模峰值 & 旧双模步后 & 新双模步后 & 步后增量 \\
+\midrule
+A & FP32 & 51.68 & 76.25 & 92.37 & 104.51 & 12.14 \\
+B & FP32 & 44.68 & 65.35 & 79.06 & 79.11 & 0.05 \\
+C & FP32 & 52.54 & 74.59 & 95.58 & 95.59 & 0.01 \\
+D & FP32 & 96.87 & 145.62 & 178.25 & 178.34 & 0.09 \\
+A & FP64 & 82.17 & 131.30 & 127.26 & 139.45 & 12.19 \\
+B & FP64 & 70.02 & 111.36 & 108.09 & 118.85 & 10.76 \\
+C & FP64 & 83.95 & 128.06 & 133.97 & 146.04 & 12.07 \\
+D & FP64 & 160.45 & 257.95 & 250.64 & 275.77 & 25.13 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+首模峰值覆盖冷启动建立第一个模型并求场，包含试选。步后数据在同一进程保留两个同形模型、
+分别完成一步后采集。D 的双精度冷启动峰值增加 97.50 MiB，两个模型步后增加 25.13 MiB。
+单精度 D 的三次显存采样中，一次使用 T，两次选择 N。选中 T 时达到 203.28 MiB，比选中 N 时多 24.94 MiB。
+
+\subsection{为什么显式缓冲很小，分配仍会上升}
+双精度 A 的自动模式为内存池多预留 96 KiB。
+显式指定 F 时两个模型步后的净增量为 12.09 MiB，而自动选择 F 后为 12.19 MiB。
+执行器仍保留建核所需原生计划，分解后的平面变换也有自己的库工作空间。
+固定 N 时，四组两种精度的双模型步后分配均与基线相同。
+即使不改变最终路径，执行一次自动搜索也会增加建模峰值。
+
+这些字节记录只反映本次 CUDA 运行中的设备分配请求，未覆盖驱动物理驻留量。
+C550 仅记录显式缓冲区及计划策略，尚未获得与 CUPTI 相同口径的总分配轨迹。
+
+
+\chapter{实验设计与复现}
+\section{同设备配对}
+\href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.16-frozen}{冻结的 V0.16}
+指向 \texttt{c2d344b}。两版对照在
+\href{https://github.com/ymguo-phy/mumaxplusmetax/commit/30a473aec75c28f7a19a6c53d812eecf64840246}{实测提交 \texttt{30a473a}}
+分别选择 V16 和 V17 构建，pybind11 子模块为 \texttt{a2e59f0}。
+两种精度分别编译，所有对照先检查实际扩展路径、设备和版本。
+
+每个后端、精度各跑六轮，每轮两个版本分别启动新进程，交替启动顺序。
+每个进程按 A、B、C、D、E 的顺序运行。两版各有独立的、不规则网格调优缓存目录。
+A 至 D 的路径选择不跨进程保留，每轮都需重新计时。
+各版只用同一张设备上的另一版本作为参照。
+
+\subsection{物理参数}
+单个开放边界铁磁体采用边长 3 nm 的立方单元。饱和磁化强度 $M_s=8\times10^5$ A/m，
+交换常数 $A_{\mathrm{ex}}=13$ pJ/m，阻尼系数 $\alpha=0.05$，
+$\gamma=1.7595\times10^{11}$ rad/(s T)，外场为 $0.1$ T，方向沿 $+z$。
+以从零开始的物理格点坐标构造非均匀初态
+\begin{equation}
+ \phi=2\pi(x/n_x+y/n_y+z/n_z),\qquad
+ \mathbf u=(\cos\phi+0.3,\ \sin\phi,\ 0.2+0.1\sin(2\phi)),\qquad
+ \mathbf m_0=\mathbf u/\lVert\mathbf u\rVert .
+\end{equation}
+采用固定 10 fs 步长的 Dormand--Prince 积分器。所有版本都关闭自适应步长。
+
+\subsection{稳态、建模与独立轨迹}
+首用计时包括建模、磁化初值、初次规划与显式求场后的同步。
+求场先预热八次，每个样本包含八次连续求值并折算为一次。积分预热两步，逐步同步计时。
+主对照每轮每版各 11 个样本，磁化读回和求总能量均放在计时区间外。
+保留第一个模型，再创建第二个同形模型，核对两个场以及重新读取第一个模型的结果。
+
+在第六轮中，A、B、C 另从初态各运行 256 步，共 2.56 ps，在
+0、1、8、32、64、128、256 步核对时间、全场磁化、模长和总能量。
+这些检查点只能说明所测时段的版本一致性。
+
+\clearpage
+\section{统计量与消融实验}
+同一设备、精度、网格和任务下，取每版全部 66 个稳态样本的中位数 $t$。
+本文同时报告耗时降幅 $R$ 和加速比 $S$，两者关系为
+\begin{equation}
+ R=100\left(1-\frac{t_{17}}{t_{16}}\right)\%,\qquad S=\frac{t_{16}}{t_{17}}.
+\end{equation}
+胜轮按每轮的两版中位数判断。按先运行的版本分组时，每版每组有 33 个样本。
+逐一剔除一轮时，每版使用剩余 55 个样本。一个进程内的连续步进不等于多次独立实验。
+
+A 至 D 另在 V0.17 内显式指定路径，每次都新建世界和磁体。
+A 采用三对相反顺序，其余三组用三种路径的全部排列。
+每轮每种路径分别取九个求场和九个整步样本，按相同顺序下的原生路径归一化。
+回退到原生路径的测量单独记录，排除在所请求模式的加速比之外。
+每条路径的退磁场、完整步进和能量也同本轮原生结果比较。
+
+\subsection{五段设备计时}
+另外运行八次独立求场，在同一设备流上用六个时间戳测量填充、正向、谱乘、逆向及裁剪。
+T 的正向段包括向连续频线转置和补零，逆向段包括转回及丢弃外层。
+F 的正向和逆向段只计算平面变换，两个方向的外轴计算均归入中间段。
+事件本身产生开销，五段时间只用于解释不同实现的工作分配。
+每列单独取中位数，因此总计列与五列中位数之和可能不同。
+
+\subsection{首次投入能否收回}
+设 $D$ 为两版六轮首用时间中位数之差，$d=t_{16}-t_{17}$ 为每步节省量。
+两者统一单位后，若 $d>0$，回收步数估为 $\max(0,\lceil D/d\rceil)$。
+若 $d\leq0$ 则用短横线表示。该估算假定稳态差值可以持续，不包含编译、
+启动解释器、额外输出及每步参数变动。A 的首用还可能包含库的首次初始化。
+原始表另按首轮和后五轮拆分，供检验启动波动。
+
+\subsection{误差标准}
+单精度和双精度下，容差 $\delta$ 分别为 $2\times10^{-5}$ 和 $10^{-11}$。
+磁化最大分量差及模长偏差均不得超过 $\delta$。退磁场以 T 计，
+逐元素同时使用绝对及相对容差 $\delta$。能量差按相应一轮基线的绝对能量峰值归一化，
+独立轨迹按七个检查点的峰值归一化。
+
+\clearpage
+\section{构建与复核}
+在 \href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.17}{V0.17 分支}
+按\href{https://github.com/ymguo-phy/mumaxplusmetax/blob/metax-v0.17/METAX.md}{构建指南}
+安装 Python 依赖和 SDK 后，在仓库根目录执行
+\begin{verbatim}
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V17
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d)"
+export MUMAXPLUS_EXPECT_DEVICE=C550
+export MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_SPLIT MUMAXPLUS_FFT_PLAN MUMAXPLUS_FFT_TUNE
+unset MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME MUMAXPLUS_FFT_FILM
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VOLUME_RK MUMAXPLUS_VOLUME_EXCHANGE
+unset MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh
+\end{verbatim}
+
+\subsection{检查模型实际使用的策略}
+直接构建仍默认为 \texttt{BASELINE}。在已加载 V17 扩展的 Python 环境下运行
+\begin{verbatim}
+import os
+os.environ["MUMAXPLUS_FFT_SPLIT"] = "auto"
+import mumaxplus as mx
+w = mx.World((3e-9,) * 3)
+m = mx.Ferromagnet(w, mx.Grid((128, 64, 8)))
+m.msat = 8e5
+m.magnetization = (0.6, 0, 0.8)
+m.demag_field.eval()
+print(mx._cpp.fft_split_info())
+\end{verbatim}
+可选值为 \texttt{auto}、\texttt{native}、\texttt{tiled}、\texttt{strided} 和 \texttt{fused}。
+先设置环境变量，再重建世界和磁体。诊断记录是当前线程最近一次实谱执行器初始化的快照，
+\texttt{selected} 给出实际路径，\texttt{source} 标示是否命中进程内结果或回退。
+\texttt{probe\_ms} 在缓存命中时保留原搜索计时，未包含最终激活计划的全部开销。
+
+\subsection{离线重算}
+在含实验数据的发布分支或报告包根目录，用 Python 3.10 或更高版本运行
+\begin{verbatim}
+python -B test/metax/results/v0.17/check_release.py
+\end{verbatim}
+完整数组已在设备测试后逐元素比较并释放。离线复核读取存档的计时、候选、错误摘要及分配记录，
+可重建各张统计表，无法重新生成原始磁化场。
+\end{document}

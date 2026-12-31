@@ -6,6 +6,8 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
+V17 benchmarks regular-grid FFT decompositions against native multidimensional transforms. It batches occupied planes, supports tiled and strided outer transforms, and fuses the 16-point transform with the demag tensor product for eight-layer volumes. Set `MUMAXPLUS_VARIANT=V17`. See the [build guide](METAX.md), [report](reports/v0.17/MuMaxPlus-MetaX-v0.17.pdf), [paired measurements](test/metax/results/v0.17/) and [frozen V16](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.16-frozen).
+
 V16 reuses compatible FP64 FFT plans, spectra and work areas across live models. It benchmarks three-dimensional convolution grids and caches the selected dimensions. Set `MUMAXPLUS_VARIANT=V16`. See the [build guide](METAX.md), [development report](reports/v0.16/MuMaxPlus-MetaX-v0.16.pdf), [measurements and checks](test/metax/results/v0.16/) and [frozen V15](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.15-frozen).
 
 V15 optimizes full 3D Runge–Kutta steps, combines uniform exchange with demagnetization and LLG torque, and records five GPU event intervals around each FFT convolution. Set `MUMAXPLUS_VARIANT=V15`. See the [build and profiling guide](METAX.md), [development report](reports/v0.15/MuMaxPlus-MetaX-v0.15.pdf), [film study](reports/v0.15/MuMaxPlus-MetaX-v0.15-film.pdf), [reproducible data](test/metax/results/v0.15/) and [frozen V14](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.14-frozen).

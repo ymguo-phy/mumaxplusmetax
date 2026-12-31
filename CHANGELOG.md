@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V17 split FFTs for regular grids
+
+- Preserved [V16 at c2d344b](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.16-frozen). [Tested commit 30a473a](https://github.com/ymguo-phy/mumaxplusmetax/commit/30a473aec75c28f7a19a6c53d812eecf64840246) batches only occupied planes and compares strided, tiled and native transforms. Eight-layer volumes can also fuse the two 16-point FFTs with the demagnetization tensor product.
+- On one C550, each V17 precision passed 372 regression tests. With FP64, complete step times dropped by 17.37% on 128×64×8, 22.59% on 512×256×1 and 18.03% on 128×64×16. The pooled 96×48×12 FP64 median rose by 9.39%. The report includes each round, execution order and fixed-mode controls.
+- The selector checks each candidate against the native convolution and requires a greater than 5% timing reduction. Selection is process-local. The first search and additional vendor plans consume memory. The [CUPTI trace](test/metax/results/v0.17/profile/) measures CUDA allocations on the RTX 5070 Ti only.
+- See the [build guide](METAX.md), [paired runs](test/metax/results/v0.17/), [report](reports/v0.17/MuMaxPlus-MetaX-v0.17.pdf) and [editable LaTeX](reports/v0.17/MuMaxPlus-MetaX-v0.17.tex). Compile twice with XeLaTeX in `reports/v0.17/`.
+
 ## 2027-01-01 · V16 double-precision FFT planning, workspace reuse and 3D tuning
 
 - Preserved [V15 at c51cb93](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.15-frozen). [Tested commit 5c8af05](https://github.com/ymguo-phy/mumaxplusmetax/commit/5c8af05be729a9544658ac506e0483aaccdf7190) shares compatible FP64 plan pairs and scratch buffers across live executors. Open 3D self fields can benchmark and cache padded FFT dimensions.
