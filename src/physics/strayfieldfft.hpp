@@ -72,6 +72,10 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
 #endif
   int3 fftSize;
   std::vector<complex*> kfft;
+#ifdef MUMAXPLUS_V12
+  real* tensor_ = nullptr;  // 4 or 6 contiguous, scaled, real spectra
+  void planTensor(int rank, int* dims, int* packed, int cells, int ncells);
+#endif
 #ifdef MUMAXPLUS_V04
   complex* spectrum_ = nullptr;  // three consecutive planes, shared by M and H
 #else

@@ -8,7 +8,7 @@ import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V11", reason="V11 demag path")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V11", "V12"), reason="V11 demag path")
 TOL = 3e-5 if mx.FP_PRECISION == "SINGLE" else 2e-11
 
 
@@ -141,8 +141,8 @@ def test_external_field_tracks_pbc(materialized):
 # Invoke explicitly in a separate Python process. A native assert in a broken
 # vendor library cannot be caught as a Python exception in the main test suite.
 def long_line():
-    if mx.GPU_VARIANT != "V11":
-        raise RuntimeError("Run this isolated probe with the V11 extension")
+    if mx.GPU_VARIANT not in ("V11", "V12"):
+        raise RuntimeError("Run this isolated probe with the V11 or V12 extension")
     n = 262144
     world = mx.World((2e-9,) * 3)
     grid = mx.Grid((n, 1, 1))
@@ -162,7 +162,7 @@ def long_line():
         field = sf.eval()
         check(field, expected)
         print("impulse", i, "max_abs_T", float(np.max(np.abs(field-expected))))
-    print("PASS V11 long line")
+    print("PASS", mx.GPU_VARIANT, "long line")
 
 
 if __name__ == "__main__":

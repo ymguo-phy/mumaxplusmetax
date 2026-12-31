@@ -66,16 +66,20 @@ def reject(mx):
 
 
 FILM_BATCH = 32
-BASELINES = {"V06": "V05", "V07": "V05", "V08": "V05", "V09": "V05", "V10": "V09", "V11": "V10"}
+BASELINES = {"V06": "V05", "V07": "V05", "V08": "V05", "V09": "V05", "V10": "V09", "V11": "V10",
+             "V12": "V11"}
+# Extra operator-only cases. Do not add these to the step trajectories.
+DEMAG_GRIDS = {"large_demag_field": (1024, 512, 1),
+               "volume_demag_field": (128, 64, 8)}
 
 
 def film_operators(candidate):
     """Map each measured label to the physical case and field property."""
     operators = {}
-    if candidate in ("V10", "V11"):
+    if candidate in ("V10", "V11", "V12"):
         operators["exchange_field"] = ("film_local", "exchange_field")
         operators["effective_field"] = ("film_local", "effective_field")
-    if candidate == "V11":
+    if candidate in ("V11", "V12"):
         # Isolate FFT evaluation and also exercise the fused accumulation
         # used by the solver, which a stand-alone demag_field cannot cover.
         operators["demag_field"] = ("film", "demag_field")
@@ -101,7 +105,7 @@ def time_film_operator(mx, field, data, target, repeats, label):
         samples.append((time.perf_counter_ns() - start) / (1e6 * FILM_BATCH))
     data["ms"][label] = samples
     result = field.eval()
-    if label in ("demag_field", "odd_demag_field"):
+    if label in ("demag_field", "odd_demag_field") or label in DEMAG_GRIDS:
         if not np.any(result):
             raise ValueError(f"Unexpected zero demagnetizing field in {label}")
         # Snapshot the actual padded convolution grid outside the timed region.
@@ -109,8 +113,53 @@ def time_film_operator(mx, field, data, target, repeats, label):
     np.save(target + "." + label + ".npy", result, allow_pickle=False)
 
 
+def time_extra_demag(mx, data, target, repeats, label):
+    nx, ny, nz = DEMAG_GRIDS[label]
+    world = mx.World((3e-9,) * 3)
+    magnet = mx.Ferromagnet(world, mx.Grid((nx, ny, nz)))
+    magnet.msat = 8e5
+    z, y, x = np.ogrid[:nz, :ny, :nx]
+    # Vary all three components through the stack, including a z-dependent
+    # contribution so that the xz and yz couplings are exercised.
+    phase = 2 * np.pi * (x / nx + y / ny + z / nz)
+    vec = np.stack((np.cos(phase) + 0.3, np.sin(phase), 0.2 + 0.1 * np.sin(2 * phase)))
+    magnet.magnetization = vec / np.linalg.norm(vec, axis=0)
+    time_film_operator(mx, magnet.demag_field, data, target, repeats, label)
+
+
+def time_setup(mx, host, data, target, repeats):
+    """New StrayField after library warmup. Exclude destruction and readbacks."""
+    grid = host.grid
+    sync = mx._cpp.synchronize
+    setup = {"construct": [], "first_eval": []}
+    combined = []
+    for i in range(2 + repeats):
+        sync()
+        start = time.perf_counter_ns()
+        field = mx.StrayField(host, grid)
+        sync()
+        constructed = time.perf_counter_ns()
+        field._impl.exec()
+        sync()
+        first = time.perf_counter_ns()
+        if i >= 2:
+            setup["construct"].append((constructed - start) / 1e6)
+            setup["first_eval"].append((first - constructed) / 1e6)
+            combined.append((first - start) / 1e6)
+        if i == repeats + 1:
+            reference = np.load(target + ".demag_field.npy", allow_pickle=False)
+            actual = field.eval()
+            tol = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
+            if actual.shape != reference.shape or not np.isfinite(actual).all():
+                raise ValueError("Invalid demagnetizing field after setup")
+            np.testing.assert_allclose(actual, reference, atol=tol, rtol=tol)
+        del field
+    data["setup_ms"] = setup
+    data["ms"]["setup_first_field"] = combined
+
+
 def fft_padding(args):
-    default = "smooth" if args.candidate == "V11" and args.backend == "METAX" else "compact"
+    default = "smooth" if args.candidate in ("V11", "V12") and args.backend == "METAX" else "compact"
     return os.getenv("MUMAXPLUS_FFT_PADDING", default)
 
 
@@ -136,7 +185,9 @@ def worker(args):
         raise RuntimeError(f"Expected {expected}, found {device['name']}")
     print(variant, args.precision, device, flush=True)
     data = {"device": device, "ms": {}, "energy_J": {}}
-    if args.candidate == "V11":
+    if args.candidate == "V12":
+        data["fft_tensor_env"] = os.getenv("MUMAXPLUS_FFT_TENSOR")
+    if args.candidate in ("V11", "V12"):
         data["fft_padding_env"] = os.getenv("MUMAXPLUS_FFT_PADDING")
         data["kernel_shape_zyx"] = {}
     data["accepted_s"], state = reject(mx)
@@ -148,6 +199,8 @@ def worker(args):
             for label, (test_case, prop) in film_operators(args.candidate).items():
                 if case == test_case:
                     time_film_operator(mx, getattr(host, prop), data, target, args.repeats, label)
+            if args.candidate == "V12" and case == "film":
+                time_setup(mx, host, data, target, args.repeats)
             solver = world.timesolver
             solver.steps(2, initial_timestep=1e-14)
             samples, energies = [], []
@@ -167,12 +220,19 @@ def worker(args):
                 energies.append(float(host.total_energy()))
             data["ms"][case] = samples
             data["energy_J"][case] = energies
+    if args.candidate == "V12":
+        for label in DEMAG_GRIDS:
+            time_extra_demag(mx, data, target, args.repeats, label)
     Path(target + ".json").write_text(json.dumps(data, allow_nan=False))
 
 
 def compare(args):
     variants = (BASELINES[args.candidate], args.candidate)
     field_errors = {name: 0.0 for name in film_operators(args.candidate)}
+    setup_cases = ()
+    if args.candidate == "V12":
+        field_errors.update(dict.fromkeys(DEMAG_GRIDS, 0.0))
+        setup_cases = ("setup_first_field",)
     tol = 2e-5 if args.precision == "SINGLE" else 1e-11
     runs, device = [], None
     maximum = {case: 0.0 for case in ("rejection", *CASES)}
@@ -192,7 +252,7 @@ def compare(args):
                     raise RuntimeError("Device changed across workers")
                 pair[variant] = run
             a, b = (pair[v] for v in variants)
-            if args.candidate == "V11" and a["kernel_shape_zyx"] != b["kernel_shape_zyx"]:
+            if args.candidate in ("V11", "V12") and a["kernel_shape_zyx"] != b["kernel_shape_zyx"]:
                 raise ValueError(f"Different FFT grids: {a['kernel_shape_zyx']} vs {b['kernel_shape_zyx']}")
             np.testing.assert_allclose(a["accepted_s"], b["accepted_s"], atol=0, rtol=tol)
             for name in field_errors:
@@ -220,7 +280,7 @@ def compare(args):
                         energy_error[case] = max(energy_error[case], err)
             runs.append(pair)
     summary = {}
-    for case in (*CASES, *field_errors):
+    for case in (*CASES, *field_errors, *setup_cases):
         x, y = (float(np.median([r[v]["ms"][case] for r in runs])) for v in variants)
         summary[case] = {"baseline_ms": x, "candidate_ms": y, "ratio": x / y}
         print(f"{case:20} {x:8.4f} -> {y:8.4f} ms   {x/y:.3f}x")
@@ -231,6 +291,8 @@ def compare(args):
                    rounds=runs, passed=True)
     if field_errors:
         payload.update(max_abs_field_T=field_errors, operator_batch=FILM_BATCH)
+    if setup_cases:
+        payload.update(setup_warmups=2, setup_batch=1, extra_grids_xyz=DEMAG_GRIDS)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(payload, f, allow_nan=False, indent=2)
@@ -248,7 +310,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     parser.add_argument("--worker", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.candidate in ("V10", "V11"):
+    if args.candidate in ("V10", "V11", "V12"):
         CASES["film_local"] = (1, 1024, 512, False)
     if args.rounds < 1 or args.repeats < 1:
         parser.error("rounds and repeats must be positive")

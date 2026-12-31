@@ -2,6 +2,29 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.12 频域退磁张量与批量初始化
+
+[V0.11 冻结版](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.11-frozen)保留在 `dde0a18`。在同一源码树显式指定 V12，验证脚本会分别构建并测试 V11 和 V12。沿用下方 Linux 环境要求。C550 双精度与单精度对照命令如下。
+
+```bash
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V12
+export MUMAXPLUS_BUILD_ROOT="$PWD/build/check-v12"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+bash test/metax/verify.sh
+for variant in V11 V12; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+- 默认 `MUMAXPLUS_FFT_TENSOR=auto`。当源和目标网格相同、无周期副本且使用默认核参数时，V12 把零位移移到数组首端，清零卷积用不到的填充区，用两次三分量批量 FFT 建立实数张量。磁化和场仍保留复数频谱。其他情形沿用复数张量。
+- 可设置 `MUMAXPLUS_FFT_TENSOR=complex` 对照原复数频域矩阵乘法。策略在首次建计划时读取。V12 独立的实空间远场对称性优化仍然生效。若要测量完整旧版，请构建 V11。
+- 单精度和双精度分别构建，双精度路径不降精度。新增 1024×512×1 和 128×64×8 退磁场及 512×256×1 独立 StrayField 构造与首次求场计时。CUDA 上设置 `MUMAXPLUS_BACKEND=CUDA`，设备名按实际情况设置，或取消设备名限制。
+
 ## V0.11 退磁场与 mcFFT
 
 [开发报告（PDF）](reports/v0.11/MuMaxPlus-MetaX-v0.11.pdf) · [LaTeX 源稿](reports/v0.11/MuMaxPlus-MetaX-v0.11.tex) · [C550 与 CUDA 实测数据](test/metax/results/v0.11/) · [回归记录](test/metax/results/v0.11/checks.csv) · [长线误差](test/metax/results/v0.11/long-line.csv)

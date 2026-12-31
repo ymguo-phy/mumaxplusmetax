@@ -9,7 +9,8 @@ case "$candidate" in
   V06|V07|V08|V09) baseline=V05 ;;
   V10) baseline=V09 ;;
   V11) baseline=V10 ;;
-  *) echo "Expected V06 through V11" >&2; exit 2 ;;
+  V12) baseline=V11 ;;
+  *) echo "Expected V06 through V12" >&2; exit 2 ;;
 esac
 read -r -a precisions <<< "${MUMAXPLUS_VERIFY_PRECISIONS-SINGLE DOUBLE}"
 if (( ${#precisions[@]} == 0 )); then

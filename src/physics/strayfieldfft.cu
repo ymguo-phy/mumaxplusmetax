@@ -23,6 +23,10 @@
 #include "strayfieldkernel.hpp"
 #include "system.hpp"
 
+#ifdef MUMAXPLUS_V12
+#include "strayfieldtensor.cuh"
+#endif
+
 #if FP_PRECISION == SINGLE
 const cufftType FFT = CUFFT_R2C;
 const cufftType IFFT = CUFFT_C2R;
@@ -80,7 +84,7 @@ __global__ void k_pad_film(real* dst, int width, int cells, CuField src,
 
 // Crop the trailing destination block, optionally adding directly to Heff.
 // For accumulation, never write outside the geometry (same as k_addFields).
-template <bool Add>
+template <bool Add, bool Head = false>
 __global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (!out.cellInGrid(i))
@@ -95,7 +99,8 @@ __global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
   const int z = s.z == 1 ? 0 : row / s.y;
   const int y = row - z * s.y;
   const int x = i - row * s.x;
-  const int j = (x + (p.x - s.x)) + p.x *
+  const int j = Head ? x + p.x * (y + p.y * z)
+                     : (x + (p.x - s.x)) + p.x *
       ((y + (p.y - s.y)) + p.y * (z + (p.z - s.z)));
   for (int c = 0; c < 3; ++c) {
     const real v = src[size_t(c) * cells + j];
@@ -285,13 +290,14 @@ static int fftRank(int3 size) {
 }
 #endif
 
-static complex* allocateSpectrum(size_t count) {
+template <typename T = complex>
+static T* allocateSpectrum(size_t count) {
   void* ptr = nullptr;
-  auto status = cudaMalloc(&ptr, count * sizeof(complex));
+  auto status = cudaMalloc(&ptr, count * sizeof(T));
   if (status != cudaSuccess)
     throw std::runtime_error(std::string("FFT allocation failed: ") +
                              cudaGetErrorString(status));
-  return static_cast<complex*>(ptr);
+  return static_cast<T*>(ptr);
 }
 
 #ifdef MUMAXPLUS_V11
@@ -402,6 +408,12 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
 #endif
 
   try {
+#ifdef MUMAXPLUS_V12
+    if (useRealTensor(kernel_, magnet_->grid(), system_->grid())) {
+      planTensor(rank, dims, packed, cells, ncells);
+      return;
+    }
+#endif
     for (auto& p : kfft)
       p = allocateSpectrum(ncells);
 #ifdef MUMAXPLUS_V04
@@ -447,6 +459,43 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
   }
 }
 
+#ifdef MUMAXPLUS_V12
+void StrayFieldFFTExecutor::planTensor(int rank, int* dims, int* packed,
+                                       int cells, int ncells) {
+  tensor_ = allocateSpectrum<real>(kfft.size() * size_t(ncells));
+  spectrum_ = allocateSpectrum(size_t(3) * ncells);
+  checkCufftResult(cufftPlanMany(&forwardPlan, rank, dims, dims, 1, cells,
+                                packed, 1, ncells, FFT, 3));
+  forwardReady = true;
+  checkCufftResult(cufftSetStream(forwardPlan, getCudaStream()));
+  checkCufftResult(cufftPlanMany(&backwardPlan, rank, dims, packed, 1, ncells,
+                                dims, 1, cells, IFFT, 3));
+  backwardReady = true;
+  checkCufftResult(cufftSetStream(backwardPlan, getCudaStream()));
+
+  // Reuse both the three-plane plan and the steady-state workspace. All
+  // operations are ordered on the same stream, including subsequent reuse.
+  GpuBuffer<real> storage(size_t(3) * cells);
+  const int3 shape = magnet_->grid().size();
+  const auto k = kernel_.field().cu();
+  const real scale = -MU0 / cells;
+  const complex* batch = spectrum_;
+  cudaLaunch(cells, k_pack_lags<3>, storage.get(), k, shape, cells, 0);
+  checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+  cudaLaunch(ncells, k_store_tensor<3>, tensor_, batch, ncells, scale);
+  real* offDiagonal = tensor_ + size_t(3) * ncells;
+  if (kfft.size() == 4) {
+    cudaLaunch(cells, k_pack_lags<1>, storage.get(), k, shape, cells, 3);
+    checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+    cudaLaunch(ncells, k_store_tensor<1>, offDiagonal, batch, ncells, scale);
+  } else {
+    cudaLaunch(cells, k_pack_lags<3>, storage.get(), k, shape, cells, 3);
+    checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+    cudaLaunch(ncells, k_store_tensor<3>, offDiagonal, batch, ncells, scale);
+  }
+}
+#endif
+
 StrayFieldFFTExecutor::~StrayFieldFFTExecutor() {
   releaseResources();
 }
@@ -459,6 +508,10 @@ void StrayFieldFFTExecutor::releaseResources() noexcept {
     cufftDestroy(backwardPlan);
   if (forwardReady)
     cufftDestroy(forwardPlan);
+#ifdef MUMAXPLUS_V12
+  if (tensor_)
+    cudaFree(tensor_);
+#endif
   for (auto p : kfft)
     if (p)
       cudaFree(p);
@@ -523,6 +576,15 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
     checkCufftResult(fftExec(forwardPlan, mpad.device_ptr(comp), mfft.at(comp)));
 #endif
   complex preFactor{-MU0 / cells, 0};
+#ifdef MUMAXPLUS_V12
+  if (tensor_) {
+    const real* matrix = tensor_;
+    if (kfft.size() == 4)
+      cudaLaunch(ncells, k_apply_tensor<false>, spectrum_, matrix, ncells);
+    else
+      cudaLaunch(ncells, k_apply_tensor<true>, spectrum_, matrix, ncells);
+  } else
+#endif
   if (coplanar(kernel_.grid())) {
     // if the h field and m field are two dimensional AND are in the same plane
     // (kernel grid origin at z=0) then the kernel matrix has only 4 relevant
@@ -547,6 +609,15 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   const int n = out.grid().ncells();
   const int3 shape = kernel_.grid().size();
   const real* result = storage.get();
+#ifdef MUMAXPLUS_V12
+  if (tensor_) {
+    if (add)
+      cudaLaunch(n, k_crop_field<true, true>, out.cu(), result, shape, cells);
+    else
+      cudaLaunch(n, k_crop_field<false, true>, out.cu(), result, shape, cells);
+    return;
+  }
+#endif
   if (add)
     cudaLaunch(n, k_crop_field<true>, out.cu(), result, shape, cells);
   else

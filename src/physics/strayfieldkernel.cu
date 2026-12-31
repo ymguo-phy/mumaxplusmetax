@@ -40,7 +40,47 @@ std::shared_ptr<const System> StrayFieldKernel::kernelSystem() const {
   return kernel_->system();
 }
 
+#ifdef MUMAXPLUS_V12
+// Every positive displacement must have a negative counterpart. The reverse
+// need not hold: an even transform or smooth padding extends the lower end.
+static bool canReflect(Grid grid, int3 reps) {
+  if (!(reps == int3{0, 0, 0}))
+    return false;
+  const int3 lo = grid.origin(), n = grid.size();
+  auto covered = [](long long a, int length) {
+    const long long b = a + length - 1;
+    return b >= 0 && b <= -a;
+  };
+  return covered(lo.x, n.x) && covered(lo.y, n.y) && covered(lo.z, n.z);
+}
+
+__device__ inline void writeReflections(CuField kernel, int3 r, real xx,
+                                       real yy, real zz, real xy, real xz, real yz) {
+  const Grid grid = kernel.system.grid;
+  const int3 o = grid.origin(), n = grid.size();
+  const int fx = r.x < 0 && -r.x <= o.x + (n.x - 1);
+  const int fy = r.y < 0 && -r.y <= o.y + (n.y - 1);
+  const int fz = r.z < 0 && -r.z <= o.z + (n.z - 1);
+  // No axis is reflected at zero. Each output has exactly one writer.
+  for (int z = 0; z <= fz; ++z)
+    for (int y = 0; y <= fy; ++y)
+      for (int x = 0; x <= fx; ++x) {
+        const int j = grid.coord2index({x ? -r.x : r.x, y ? -r.y : r.y,
+                                        z ? -r.z : r.z});
+        kernel.setValueInCell(j, 0, xx);
+        kernel.setValueInCell(j, 1, yy);
+        kernel.setValueInCell(j, 2, zz);
+        kernel.setValueInCell(j, 3, x != y ? -xy : xy);
+        kernel.setValueInCell(j, 4, x != z ? -xz : xz);
+        kernel.setValueInCell(j, 5, y != z ? -yz : yz);
+      }
+}
+#endif
+
 __global__ void k_strayFieldKernel(CuField kernel,
+#ifdef MUMAXPLUS_V12
+                                   bool reflect,
+#endif
                                    const Grid mastergrid,
                                    const int3 pbcRepetitions,
                                    int order,
@@ -90,12 +130,24 @@ __global__ void k_strayFieldKernel(CuField kernel,
             Nxz += calcNewellNxz(coo_, cellsize);
             Nyz += calcNewellNyz(coo_, cellsize);
           } else {
+#ifdef MUMAXPLUS_V12
+            // Only the far-field polynomial is reflected. Newell differences
+            // in the near field keep their original summation order.
+            if (reflect && (coo.x > 0 || coo.y > 0 || coo.z > 0))
+              return;
+#endif
             Nxx += calcAsymptoticNxx(coo_, cellsize, order);
             Nyy += calcAsymptoticNyy(coo_, cellsize, order);
             Nzz += calcAsymptoticNzz(coo_, cellsize, order);
             Nxy += calcAsymptoticNxy(coo_, cellsize, order);
             Nxz += calcAsymptoticNxz(coo_, cellsize, order);
             Nyz += calcAsymptoticNyz(coo_, cellsize, order);
+#ifdef MUMAXPLUS_V12
+            if (reflect) {
+              writeReflections(kernel, coo, Nxx, Nyy, Nzz, Nxy, Nxz, Nyz);
+              return;
+            }
+#endif
           }
         } else {
           if (R < switchingradius) {
@@ -128,8 +180,11 @@ __global__ void k_strayFieldKernel(CuField kernel,
 void StrayFieldKernel::compute() {
   const Grid master = mastergrid();
   const int3 reps = pbcRepetitions();
-  cudaLaunch(grid().ncells(), k_strayFieldKernel, kernel_->cu(), master,
-             reps, order_, eps_, switchingradius_);
+  cudaLaunch(grid().ncells(), k_strayFieldKernel, kernel_->cu(),
+#ifdef MUMAXPLUS_V12
+             canReflect(grid(), reps),
+#endif
+             master, reps, order_, eps_, switchingradius_);
 #ifdef MUMAXPLUS_V11
   period_ = master.size();
   repetitions_ = reps;
