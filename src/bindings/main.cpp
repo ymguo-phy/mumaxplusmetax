@@ -1,4 +1,7 @@
 #include "wrappers.hpp"
+#ifdef MUMAXPLUS_V17
+#include "fftsplit17.hpp"
+#endif
 #ifdef MUMAXPLUS_V16
 #include <pybind11/stl.h>
 #include "fftplan16.hpp"
@@ -66,6 +69,24 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
 #endif
 #ifdef MUMAXPLUS_V13
 #ifdef MUMAXPLUS_V16
+#ifdef MUMAXPLUS_V17
+  m.def("fft_split_info", []() {
+    const auto i = fftsplit17::last();
+    py::dict out;
+    out["requested"] = i.requested;
+    out["selected"] = i.selected;
+    out["source"] = i.source;
+    out["fft_xyz"] = i.xyz;
+    out["inner_batch"] = i.innerBatch;
+    out["outer_batch"] = i.outerBatch;
+    out["extra_bytes"] = i.extraBytes;
+    out["probe_ms"] = i.probeMs;
+    out["pool_extra_bytes"] = i.poolExtraBytes;
+    out["reused"] = i.reused;
+    out["trials_us"] = i.trials;
+    return out;
+  }, "Last packed demag planning decision on this thread. Trial costs in us.");
+#endif
   m.def("fft_plan_info", &fftPlanInfo,
         "Shared FFT plan pairs and logical work bytes for the current process.");
 #endif

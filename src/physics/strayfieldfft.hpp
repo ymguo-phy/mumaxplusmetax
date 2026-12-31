@@ -1,6 +1,9 @@
 #pragma once
 
 #include "mumax_fft.hpp"
+#ifdef MUMAXPLUS_V17
+#include "fftsplit17.hpp"
+#endif
 #ifdef MUMAXPLUS_V16
 #include "fftplan16.hpp"
 #endif
@@ -103,6 +106,10 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
 #endif
 #ifdef MUMAXPLUS_V16
   std::shared_ptr<fftplan16::Pair> planPair_;
+#endif
+#ifdef MUMAXPLUS_V17
+  std::shared_ptr<fftsplit17::Plan> split_;
+  size_t storageReals_ = 0;
 #endif
   cufftHandle forwardPlan{};
   cufftHandle backwardPlan{};

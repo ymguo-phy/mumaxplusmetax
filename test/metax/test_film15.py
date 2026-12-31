@@ -5,7 +5,7 @@ import pytest
 
 import mumaxplus as mx
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V15", "V16"), reason="V15 film path")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V15", "V16", "V17"), reason="V15 film path")
 CELL = (2.3e-9, 2.8e-9, 1.2e-9)
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 2e-11
 

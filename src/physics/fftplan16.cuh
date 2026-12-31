@@ -45,6 +45,10 @@ struct Key {
 
 struct Pair {
   std::mutex submit;
+#ifdef MUMAXPLUS_V17
+  // Owned by active executors, accessed only with this pair's submit lock.
+  std::map<std::string, std::weak_ptr<fftsplit17::Plan>> splitPlans;
+#endif
   cufftHandle forward{}, backward{};
   bool hasForward = false, hasBackward = false, manual = false;
   size_t forwardBytes = 0, backwardBytes = 0, spectrumBytes = 0;

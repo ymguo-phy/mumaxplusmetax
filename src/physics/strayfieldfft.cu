@@ -365,6 +365,9 @@ static T* allocateSpectrum(size_t count) {
 #ifdef MUMAXPLUS_V13
 #include "ffttune.cuh"
 #endif
+#ifdef MUMAXPLUS_V17
+#include "fftsplit17.cuh"
+#endif
 
 #ifdef MUMAXPLUS_V11
 namespace {
@@ -525,7 +528,20 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
       }
 #endif
 #endif
+#ifdef MUMAXPLUS_V17
+      const bool supported = magnet_->asFM() && ((volume_ && rank == 3) || film_);
+      // Reuse the same size class for setup, probe winner and ordinary calls.
+      storageReals_ = fftsplit17::capacity(s, size, supported, cells, ncells);
+#endif
       planTensor(rank, dims, packed, cells, ncells);
+#ifdef MUMAXPLUS_V17
+      // Selection touches the pair's shared spectrum and uses its full
+      // multidimensional plans as a numerical reference.
+      std::unique_lock<std::mutex> guard;
+      if (planPair_) guard = std::unique_lock<std::mutex>(planPair_->submit);
+      split_ = fftsplit17::select(s, size, supported, forwardPlan, backwardPlan,
+                                 spectrum_, tensor_, planPair_.get(), storageReals_);
+#endif
       return;
     }
 #endif
@@ -604,7 +620,11 @@ void StrayFieldFFTExecutor::planTensor(int rank, int* dims, int* packed,
 
   // Reuse both the three-plane plan and the steady-state workspace. All
   // operations are ordered on the same stream, including subsequent reuse.
+#ifdef MUMAXPLUS_V17
+  GpuBuffer<real> storage(storageReals_);
+#else
   GpuBuffer<real> storage(size_t(3) * cells);
+#endif
   const int3 shape = magnet_->grid().size();
   const auto k = kernel_.field().cu();
   const real scale = -MU0 / cells;
@@ -739,10 +759,19 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #endif
 #endif
   const int ncells = fftSize.x * fftSize.y * fftSize.z;
+#ifdef MUMAXPLUS_V17
+  // A split real batch contains only occupied outer planes. k_pad_* and
+  // the leading crop kernels both take this compact component distance.
+  const int cells = split_ ? split_->cells : kernel_.grid().ncells();
+  GpuBuffer<real> storage(storageReals_ ? storageReals_ : size_t(3)*cells);
+#else
   const int cells = kernel_.grid().ncells();
 #ifdef MUMAXPLUS_V04
   // Borrow contiguous temporary storage from the same-stream memory pool.
   GpuBuffer<real> storage(size_t(3) * cells);
+#endif
+#endif
+#ifdef MUMAXPLUS_V04
   CuField padded(kernel_.kernelSystem()->cu(), storage.get(), cells);
   const std::array<complex*, 3> mfft{
       spectrum_, spectrum_ + ncells, spectrum_ + size_t(2) * ncells};
@@ -795,6 +824,11 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   if (planPair_)
     submit = std::unique_lock<std::mutex>(planPair_->submit);
 #endif
+#ifdef MUMAXPLUS_V17
+  if (split_) {
+    split_->run(storage.get(), spectrum_, reinterpret_cast<const VolumePair*>(tensor_), &profile);
+  } else {
+#endif
   checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
 #else
   for (int comp = 0; comp < 3; comp++)
@@ -843,6 +877,9 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #endif
 #ifdef MUMAXPLUS_V04
   checkCufftResult(ifftExec(backwardPlan, spectrum_, storage.get()));
+#ifdef MUMAXPLUS_V17
+  }
+#endif
 #ifdef MUMAXPLUS_V16
   if (submit.owns_lock())
     submit.unlock();  // Same-stream ordering, no device synchronization.
