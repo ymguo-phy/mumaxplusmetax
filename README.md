@@ -2,7 +2,24 @@
 
 # mumax⁺
 
-**沐曦 MXMACA 移植分支** · [V0.5 与 V0.4 构建和对比指南](METAX.md) · `bash test/metax/check.sh compare05`
+**MuMax+ MetaX** · Independent port of [mumax/plus](https://github.com/mumax/plus) to the MetaX MXMACA stack. Retains the CUDA reference and the upstream GPL license. No affiliation with the upstream developers or MetaX is implied.
+
+[中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
+
+The V09 candidate combines uniform bias accumulation, thin-film FFT plans, per-stage demagnetization reuse and wave-level maximum reductions. Choose V05 through V09 with `MUMAXPLUS_VARIANT`. Direct builds default to BASELINE.
+
+**Hardware status** — CUDA regression tested on an RTX 5070 Ti. MXMACA 3.11 builds and imports in both precisions. A C500/C550 execution result is still pending.
+
+```bash
+git clone --recurse-submodules https://github.com/ymguo-phy/mumaxplusmetax.git
+cd mumaxplusmetax
+# Linux, full MXMACA SDK, C++17, CMake >= 3.24, Make or Ninja
+MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V09 bash test/metax/check.sh probe
+# With the Python and SDK dependencies listed in METAX.md
+MUMAXPLUS_BACKEND=METAX bash test/metax/verify.sh
+```
+
+## Upstream project
 
 A versatile and extensible GPU-accelerated micromagnetic simulator written in C++ and CUDA with a Python interface. This project is in development alongside [mumax³](https://github.com/mumax/3).
 If you have any questions, feel free to use the [mumax⁺ GitHub Discussions](https://github.com/mumax/plus/discussions).

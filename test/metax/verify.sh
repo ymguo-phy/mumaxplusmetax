@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Build and test both variants on ONE device. Never starts or stops a cloud resource.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+backend=${MUMAXPLUS_BACKEND:-METAX}
+candidate=${MUMAXPLUS_VARIANT:-V09}
+case "$backend" in METAX|CUDA) ;; *) echo "Expected METAX or CUDA" >&2; exit 2 ;; esac
+case "$candidate" in V06|V07|V08|V09) ;; *) echo "Expected V06 through V09" >&2; exit 2 ;; esac
+export MUMAXPLUS_BACKEND="$backend"
+export MUMAXPLUS_BUILD_ROOT=${MUMAXPLUS_BUILD_ROOT:-"$PWD/build/check"}
+export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-4}
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
+export PYTHONDONTWRITEBYTECODE=1
+unset GPU_ABORT
+mkdir -p "$MUMAXPLUS_BUILD_ROOT"
+result=$(mktemp -d "$MUMAXPLUS_BUILD_ROOT/verify-$backend-XXXXXXXX")
+echo "Results: $result"
+exec > >(tee "$result/verify.log") 2>&1
+if git rev-parse HEAD > "$result/revision.txt" 2>/dev/null; then cat "$result/revision.txt"; fi
+if [[ "$backend" == METAX ]]; then
+  export MACA_PATH=${MACA_PATH:-/opt/maca}
+  export PATH="$MACA_PATH/mxgpu_llvm/bin:$MACA_PATH/bin:$PATH"
+  export LD_LIBRARY_PATH="$MACA_PATH/lib:$MACA_PATH/lib64:$MACA_PATH/mxgpu_llvm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  if command -v mx-smi >/dev/null; then mx-smi -L || mx-smi || echo 'mx-smi unavailable'; fi
+  mxcc --version
+fi
+py=${PYTHON:-python3}
+MUMAXPLUS_VARIANT="$candidate" bash test/metax/check.sh probe
+for precision in ${MUMAXPLUS_VERIFY_PRECISIONS:-SINGLE DOUBLE}; do
+  case "$precision" in SINGLE|DOUBLE) ;; *) echo "Invalid precision" >&2; exit 2 ;; esac
+  export MUMAXPLUS_FP_PRECISION="$precision"
+  for mode in V05 "$candidate"; do
+    MUMAXPLUS_VARIANT="$mode" bash test/metax/check.sh full
+  done
+  "$py" test/metax/compare_device.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
+    --precision "$precision" --candidate "$candidate" --rounds "${MUMAXPLUS_ROUNDS:-2}" \
+    --repeats "${MUMAXPLUS_REPEATS:-7}" --output "$result/$precision.json"
+done
+echo "Verified $backend V05 vs $candidate for ${MUMAXPLUS_VERIFY_PRECISIONS:-SINGLE DOUBLE}"
+echo "Results: $result"

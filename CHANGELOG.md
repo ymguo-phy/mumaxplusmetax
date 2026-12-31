@@ -3,6 +3,11 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## Verification and sampling · 2026-12-31
+
+- Add `test/metax/verify.sh` and `compare_device.py` for independent V05 and candidate processes. Record the active device, magnetic fields, energy error, accepted step time and timing samples.
+- Collect the three mean magnetization components together in Standard Problem 4. Keep the individual energy callbacks.
+
 ## V09 · 2026-12-31 · Reduce maxima with native wave shuffles
 
 - Exchange maxima within each 64-lane MACA wave or 32-lane CUDA warp, then combine partials after one block barrier. Retain the summation order for averages and dot products.
