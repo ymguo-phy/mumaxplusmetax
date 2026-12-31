@@ -22,8 +22,22 @@
 #include <typeinfo>
 
 #include "rkfusion.hpp"
+#ifdef MUMAXPLUS_V15
+#include "volumeoptions.hpp"
+#endif
 
 namespace {
+
+#ifdef MUMAXPLUS_V15
+Field snapshotState(const Variable& x) {
+  // Other variable types may have custom eval() semantics.
+  if (typeid(x) == typeid(NormalizedVariable) && x.ncomp() == 3 &&
+      !x.field().empty() && x.field().grid().size().z > 1 &&
+      x.system()->geometry().size() == 0 && volumeOption("MUMAXPLUS_VOLUME_RK"))
+    return snapshotVolume(x.field());
+  return x.eval();
+}
+#endif
 
 // Pack one tableau row in stage order. Coefficients are evaluated on the
 // host with the same real precision and parenthesization as the scalar path.
@@ -159,7 +173,11 @@ void RungeKuttaStepper::step() {
 RungeKuttaStepper::RungeKuttaStageExecutor::RungeKuttaStageExecutor(
     DynamicEquation eq,
     const RungeKuttaStepper& stepper)
+#ifdef MUMAXPLUS_V15
+    : x0(snapshotState(*eq.x)),
+#else
     : x0(eq.x->eval()),
+#endif
       butcher(stepper.butcher_),
       stepper(stepper),
       x(*eq.x),

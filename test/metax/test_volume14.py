@@ -6,7 +6,7 @@ import pytest
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V14", reason="V14 3-D FFT path")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V14", "V15"), reason="V14 3-D FFT path")
 CELL = (1.3e-9, 2.1e-9, 2.7e-9)
 TOL = 3e-5 if mx.FP_PRECISION == "SINGLE" else 2e-11
 

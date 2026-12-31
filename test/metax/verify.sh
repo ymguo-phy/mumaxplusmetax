@@ -14,7 +14,8 @@ case "$candidate" in
   V12) baseline=V11 ;;
   V13) baseline=V12; rounds=6; repeats=11 ;;
   V14) baseline=V13; rounds=6; repeats=11 ;;
-  *) echo "Expected V06 through V14" >&2; exit 2 ;;
+  V15) baseline=V14; rounds=6; repeats=11 ;;
+  *) echo "Expected V06 through V15" >&2; exit 2 ;;
 esac
 read -r -a precisions <<< "${MUMAXPLUS_VERIFY_PRECISIONS-SINGLE DOUBLE}"
 if (( ${#precisions[@]} == 0 )); then
@@ -68,6 +69,15 @@ for precision in "${precisions[@]}"; do
     MUMAXPLUS_VARIANT="$baseline" bash test/metax/check.sh full
   fi
   MUMAXPLUS_VARIANT="$candidate" bash test/metax/check.sh full
+  if [[ "$candidate" == V15 ]]; then
+    "$py" test/metax/compare_volume15.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
+      --precision "$precision" --rounds "${MUMAXPLUS_ROUNDS:-$rounds}" \
+      --repeats "${MUMAXPLUS_REPEATS:-$repeats}" --output "$result/$precision.json"
+    "$py" test/metax/compare_film15.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
+      --precision "$precision" --rounds "${MUMAXPLUS_ROUNDS:-$rounds}" \
+      --repeats "${MUMAXPLUS_REPEATS:-$repeats}" --output "$result/film-$precision.json"
+    continue
+  fi
   "$py" test/metax/compare_device.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
     --precision "$precision" --candidate "$candidate" --rounds "${MUMAXPLUS_ROUNDS:-$rounds}" \
     --repeats "${MUMAXPLUS_REPEATS:-$repeats}" --output "$result/$precision.json"

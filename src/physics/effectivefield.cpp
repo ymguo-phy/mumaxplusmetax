@@ -39,12 +39,12 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
   // Fuse only consecutive terms. Never include the world bias in exchange
   // observables or move it ahead of a nonzero anisotropy contribution.
   const bool fuseBias = !worldBiasFieldAssuredZero(magnet) &&
-                        canUseUniformFilmExchange(magnet) &&
+                        canUseUniformExchange(magnet) &&
                         anisotropyAssuredZero(magnet) &&
                         magnetBiasFieldAssuredZero(magnet) &&
                         strayFieldsAssuredZero(magnet);
   Field h = fuseBias
-                ? evalUniformFilmExchange(magnet, magnet->mumaxWorld()->biasMagneticField)
+                ? evalUniformExchange(magnet, magnet->mumaxWorld()->biasMagneticField)
                 : evalExchangeField(magnet);
 #else
   Field h = evalExchangeField(magnet);
@@ -116,7 +116,29 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
 
 Field evalFieldForLlg(const Ferromagnet* magnet, bool& fused) {
   fused = false;
-  return evalEffectiveFieldImpl(magnet, fuseLlgEnabled() ? &fused : nullptr);
+  const bool allow = fuseLlgEnabled();
+#ifdef MUMAXPLUS_V15
+  // This path consumes the magnetization directly. Never skip a callback or
+  // another field contribution. A change in material or mask takes effect
+  // even when the magnet already owns a planned FFT.
+  const int3 s = magnet->grid().size();
+  if (allow && (s.z > 1 || (s.z == 1 && s.x > 1 && s.y > 1)) &&
+      !demagFieldAssuredZero(magnet) && canUseUniformExchange(magnet) &&
+      !magnet->alpha.isDynamic() && magnet->alpha.isUniform() &&
+      !magnet->gamma.isDynamic() && magnet->gamma.isUniform() &&
+      magnet->frozenSpins.assuredZero() && anisotropyAssuredZero(magnet) &&
+      magnetBiasFieldAssuredZero(magnet) && strayFieldsAssuredZero(magnet) &&
+      inhomoDmiAssuredZero(magnet) && magnetoelasticAssuredZero(magnet) &&
+      homoAfmExchangeAssuredZero(magnet) && homoDmiAssuredZero(magnet) &&
+      atmExchangeAssuredZero(magnet)) {
+    Field torque(magnet->system(), 3);
+    if (magnet->getStrayField(magnet)->tryUniformExchangeLlg(torque, magnet)) {
+      fused = true;
+      return torque;
+    }
+  }
+#endif
+  return evalEffectiveFieldImpl(magnet, allow ? &fused : nullptr);
 }
 #endif
 

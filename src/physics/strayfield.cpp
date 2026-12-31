@@ -138,6 +138,14 @@ bool StrayField::tryFinishLlg(Field& out, const Ferromagnet* magnet) const {
 }
 #endif
 
+#ifdef MUMAXPLUS_V15
+bool StrayField::tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const {
+  return magnet_ == magnet && system_ == magnet->system() &&
+         out.system() == system_ && out.ncomp() == 3 &&
+         executor_->tryUniformExchangeLlg(out, magnet);
+}
+#endif
+
 Field StrayField::eval() const {
   if (assuredZero()) {
     return Field(system(), ncomp(), 0.0);

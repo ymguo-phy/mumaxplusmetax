@@ -34,6 +34,12 @@
 #ifdef MUMAXPLUS_V14
 #include "strayfieldvolume.cuh"
 #endif
+#ifdef MUMAXPLUS_V15
+#include "mumaxworld.hpp"
+#include "strayfieldfilm.cuh"
+#include "volumeexchange.cuh"
+#include "fftprofile.cuh"
+#endif
 
 #if FP_PRECISION == SINGLE
 const cufftType FFT = CUFFT_R2C;
@@ -107,6 +113,14 @@ template <bool Head>
 __device__ inline int cropIndex(int i, int3, VolumeIndex p) {
   static_assert(Head, "The volume layout only supports leading-block crops");
   return i + p.rowGap * p.row(i) + p.planeGap * p.layer(i);
+}
+#endif
+
+#ifdef MUMAXPLUS_V15
+template <bool Head>
+__device__ inline int cropIndex(int i, int3, FilmIndex p) {
+  static_assert(Head, "The film layout only supports leading-block crops");
+  return i + p.gap * p.row(i);
 }
 #endif
 
@@ -397,6 +411,11 @@ class DeferredFFT final : public StrayFieldExecutor {
   bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const override {
     return planned().tryFinishLlg(out, magnet);
   }
+#ifdef MUMAXPLUS_V15
+  bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const override {
+    return planned().tryUniformExchangeLlg(out, magnet);
+  }
+#endif
 #endif
 
  private:
@@ -493,6 +512,14 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
     if (useRealTensor(kernel_, magnet_->grid(), system_->grid())) {
 #ifdef MUMAXPLUS_V14
       volume_ = size.z > 1 && useVolumePath();
+#ifdef MUMAXPLUS_V15
+      const int3 s = magnet_->grid().size();
+      if (rank == 2 && kfft.size() == 4 && s.x > 1 && s.y > 1 && s.z == 1) {
+        const FilmMode mode = filmMode();
+        film_ = mode != FilmOff;
+        fuseFilm_ = mode == FilmAuto;
+      }
+#endif
 #endif
       planTensor(rank, dims, packed, cells, ncells);
       return;
@@ -576,6 +603,16 @@ void StrayFieldFFTExecutor::planTensor(int rank, int* dims, int* packed,
     return;
   }
 #endif
+#ifdef MUMAXPLUS_V15
+  if (film_) {
+    auto* pairs = reinterpret_cast<VolumePair*>(tensor_);
+    cudaLaunch(ncells, k_store_sheet<false>, pairs, batch, ncells, scale);
+    cudaLaunch(cells, k_pack_lags<1>, storage.get(), k, shape, cells, 3);
+    checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+    cudaLaunch(ncells, k_store_sheet<true>, pairs, batch, ncells, scale);
+    return;
+  }
+#endif
   cudaLaunch(ncells, k_store_tensor<3>, tensor_, batch, ncells, scale);
   real* offDiagonal = tensor_ + size_t(3) * ncells;
   if (kfft.size() == 4) {
@@ -637,8 +674,41 @@ bool StrayFieldFFTExecutor::tryFinishLlg(Field& out, const Ferromagnet* magnet) 
   return true;
 }
 
+#ifdef MUMAXPLUS_V15
+// Merge the six-neighbor stencil, bias, demag crop and LLG into a
+// single write, without constructing a temporary exchange field. The
+// magnetization is immutable throughout the RHS evaluation.
+static __global__ void k_volume_llg(CuField out, const real* __restrict__ src,
+                                    VolumeIndex index, int cells, CuField m, int n,
+                                    real3 w, real msat, real3 bias, real alpha, real gamma) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  const int row = index.row(i), layer = index.layer(i);
+  const int nx = index.width, xy = index.plane;
+  const int j = i + index.rowGap * row + index.planeGap * layer;
+  const real3 center = m.vectorAt(i);
+  const real3 sum = volumeExchangeSum(m, center, i, i-row*nx, i-layer*xy, nx, xy, n, w);
+  real3 h = sum / msat + bias;
+  h.x += src[j];
+  h.y += src[size_t(cells) + j];
+  h.z += src[size_t(2) * cells + j];
+  out.setVectorInCell(i, spinops::llgTorque(center, h, alpha, gamma));
+}
+
+bool StrayFieldFFTExecutor::tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const {
+  if (!fuseFilm_ && !volume_)
+    return false;
+  transform(out, true, magnet, true);
+  return true;
+}
+
+void StrayFieldFFTExecutor::transform(Field& out, bool add,
+                                      const Ferromagnet* llg, bool exchange) const {
+#else
 void StrayFieldFFTExecutor::transform(Field& out, bool add,
                                       const Ferromagnet* llg) const {
+#endif
 #else
 void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #endif
@@ -657,9 +727,19 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   Field mpad(kernelSystem, 3);
   auto padded = mpad.cu();
 #endif
+#ifdef MUMAXPLUS_V15
+  fftprofile::Call profile(kernel_, llg ? "llg" : add ? "add" : "field", exchange);
+#endif
   if (const Ferromagnet* mag = magnet_->asFM()) {
     auto m = mag->magnetization()->field().cu();
     auto ms = mag->msat.cu();
+#ifdef MUMAXPLUS_V15
+    if (film_) {
+      const int width = kernel_.grid().size().x;
+      cudaLaunch(cells, k_pad_sheet, storage.get(), cells,
+                 filmIndex(width, width - mag->grid().size().x), m, ms);
+    } else
+#endif
 #ifdef MUMAXPLUS_V14
     if (volume_)
       cudaLaunch(cells, k_pad_volume, storage.get(), cells,
@@ -679,16 +759,28 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
     cudaLaunch(cells, k_pad, padded, hostmag.cu(), ms.cu());
   }
 
+#ifdef MUMAXPLUS_V15
+  profile.mark();
+#endif
 #ifdef MUMAXPLUS_V04
   checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
 #else
   for (int comp = 0; comp < 3; comp++)
     checkCufftResult(fftExec(forwardPlan, mpad.device_ptr(comp), mfft.at(comp)));
 #endif
+#ifdef MUMAXPLUS_V15
+  profile.mark();
+#endif
   complex preFactor{-MU0 / cells, 0};
 #ifdef MUMAXPLUS_V12
   if (tensor_) {
     const real* matrix = tensor_;
+#ifdef MUMAXPLUS_V15
+    if (film_)
+      cudaLaunch(ncells, k_apply_sheet, spectrum_,
+                 reinterpret_cast<const VolumePair*>(matrix), ncells);
+    else
+#endif
 #ifdef MUMAXPLUS_V14
     if (volume_)
       cudaLaunch(ncells, k_apply_volume, spectrum_,
@@ -714,6 +806,9 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
                kfft.at(3), kfft.at(4), kfft.at(5), preFactor, ncells);
   }
 
+#ifdef MUMAXPLUS_V15
+  profile.mark();
+#endif
 #ifdef MUMAXPLUS_V04
   checkCufftResult(ifftExec(backwardPlan, spectrum_, storage.get()));
 #else
@@ -721,6 +816,9 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
     checkCufftResult(ifftExec(backwardPlan, hfft.at(comp), mpad.device_ptr(comp)));
 #endif
 
+#ifdef MUMAXPLUS_V15
+  profile.mark();
+#endif
 #ifdef MUMAXPLUS_V11
   const int n = out.grid().ncells();
   const int3 shape = kernel_.grid().size();
@@ -728,9 +826,38 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #ifdef MUMAXPLUS_V13
   if (llg) {
     auto m = llg->magnetization()->field().cu();
+#ifdef MUMAXPLUS_V15
+    if (exchange) {
+      const int nx = out.grid().size().x;
+      const real3 c = llg->cellsize();
+      const real twiceA = 2 * llg->aex.getUniformValue();
+      const real wx = twiceA * (1 / (c.x * c.x));
+      const real wy = twiceA * (1 / (c.y * c.y));
+      if (volume_) {
+        const real wz = twiceA * (1 / (c.z * c.z));
+        cudaLaunch(n, k_volume_llg, out.cu(), result, volumeIndex(out.grid().size(), shape, false),
+                   cells, m, n, real3{wx, wy, wz}, llg->msat.getUniformValue(),
+                   llg->mumaxWorld()->biasMagneticField, llg->alpha.getUniformValue(),
+                   llg->gamma.getUniformValue());
+        return;
+      }
+      cudaLaunch(n, k_sheet_llg, out.cu(), result, filmIndex(nx, shape.x - nx),
+                 cells, m, n, wx, wy, llg->msat.getUniformValue(),
+                 llg->mumaxWorld()->biasMagneticField, llg->alpha.getUniformValue(),
+                 llg->gamma.getUniformValue());
+      return;
+    }
+#endif
     auto alpha = llg->alpha.cu();
     auto gamma = llg->gamma.cu();
     auto frozenSpins = llg->frozenSpins.cu();
+#ifdef MUMAXPLUS_V15
+    if (film_) {
+      const int nx = out.grid().size().x;
+      cudaLaunch(n, k_crop_llg<true, FilmIndex>, out.cu(), result,
+                 filmIndex(nx, shape.x - nx), cells, m, alpha, gamma, frozenSpins);
+    } else
+#endif
 #ifdef MUMAXPLUS_V14
     if (volume_)
       cudaLaunch(n, k_crop_llg<true, VolumeIndex>, out.cu(), result,
@@ -749,6 +876,17 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #endif
 #ifdef MUMAXPLUS_V12
   if (tensor_) {
+#ifdef MUMAXPLUS_V15
+    if (film_) {
+      const int nx = out.grid().size().x;
+      const auto index = filmIndex(nx, shape.x - nx);
+      if (add)
+        cudaLaunch(n, k_crop_field<true, true, FilmIndex>, out.cu(), result, index, cells);
+      else
+        cudaLaunch(n, k_crop_field<false, true, FilmIndex>, out.cu(), result, index, cells);
+      return;
+    }
+#endif
 #ifdef MUMAXPLUS_V14
     if (volume_) {
       const auto index = volumeIndex(out.grid().size(), shape, false);

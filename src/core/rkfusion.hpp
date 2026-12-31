@@ -45,3 +45,6 @@ struct RKTerms {
 
 void updateRKStage(CuField dst, CuField initial, const RKTerms& terms, bool normalize);
 real maxRKError(CuSystem system, const RKTerms& terms);
+#ifdef MUMAXPLUS_V15
+Field snapshotVolume(const Field& state);
+#endif

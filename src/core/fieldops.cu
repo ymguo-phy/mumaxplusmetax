@@ -9,6 +9,48 @@
 #ifdef MUMAXPLUS_V05
 #include "rkfusion.hpp"
 
+#ifdef MUMAXPLUS_V15
+#include "volumeoptions.hpp"
+
+// One launch replaces the three separate D2D component copies of x0.
+// The snapshot remains independent, including for rejected adaptive steps.
+static __global__ void k_snapshotVolume(CuField dst, CuField src, int n) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n)
+    dst.setVectorInCell(i, src.vectorAt(i));
+}
+
+Field snapshotVolume(const Field& state) {
+  Field result(state.system(), 3);
+  const int n = state.grid().ncells();
+  cudaLaunch(n, k_snapshotVolume, result.cu(), state.cu(), n);
+  return result;
+}
+
+// Specialize the active row length, preserving RKTerms::product rounding,
+// summation order and k_updateRKStage normalization. No mask checks here.
+template <int Count>
+static __global__ void k_volumeStage(CuField dst, CuField initial,
+                                     RKTerms terms, int n) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  real3 v = initial.vectorAt(i);
+#pragma unroll
+  for (int j = 0; j < Count; ++j) {
+    const auto& term = terms.terms[j];
+    v.x += RKTerms::product(term.weight, term.x[i]);
+    v.y += RKTerms::product(term.weight, term.y[i]);
+    v.z += RKTerms::product(term.weight, term.z[i]);
+  }
+  real norm2 = 0;
+  norm2 += v.x * v.x;
+  norm2 += v.y * v.y;
+  norm2 += v.z * v.z;
+  dst.setVectorInCell(i, rsqrt(norm2) * v);
+}
+#endif
+
 // One thread assembles a complete stage, optionally normalizes it, then
 // writes once into the variable. x0 is a separate snapshot for retries.
 __global__ void k_updateRKStage(CuField dst, CuField initial, RKTerms terms,
@@ -35,6 +77,19 @@ __global__ void k_updateRKStage(CuField dst, CuField initial, RKTerms terms,
 }
 
 void updateRKStage(CuField dst, CuField initial, const RKTerms& terms, bool normalize) {
+#ifdef MUMAXPLUS_V15
+  if (normalize && dst.system.grid.size().z > 1 && !dst.system.geometry &&
+      volumeOption("MUMAXPLUS_VOLUME_RK")) {
+    const int n = dst.system.grid.ncells();
+    switch (terms.count) {
+      case 1: return cudaLaunch(n, k_volumeStage<1>, dst, initial, terms, n);
+      case 2: return cudaLaunch(n, k_volumeStage<2>, dst, initial, terms, n);
+      case 3: return cudaLaunch(n, k_volumeStage<3>, dst, initial, terms, n);
+      case 4: return cudaLaunch(n, k_volumeStage<4>, dst, initial, terms, n);
+      case 5: return cudaLaunch(n, k_volumeStage<5>, dst, initial, terms, n);
+    }
+  }
+#endif
   cudaLaunch(dst.system.grid.ncells(), k_updateRKStage, dst, initial, terms, normalize);
 }
 #endif

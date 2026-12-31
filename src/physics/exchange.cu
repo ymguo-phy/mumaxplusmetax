@@ -1,3 +1,7 @@
+#ifdef MUMAXPLUS_V15
+#include <climits>
+#include "volumeoptions.hpp"
+#endif
 #include "antiferromagnet.hpp"
 #include "atmexchange.hpp"
 #include "cudalaunch.hpp"
@@ -236,9 +240,15 @@ Field evalEffectiveSublattice(const Ferromagnet* magnet) {
 }
 
 #ifdef MUMAXPLUS_V10
-bool canUseUniformFilmExchange(const Ferromagnet* magnet) {
+bool canUseUniformExchange(const Ferromagnet* magnet) {
   // A spatially uniform time term is still dynamic. Never bypass its callback.
-  return !magnet->isSublattice() && magnet->system()->grid().size().z == 1 &&
+  const int nz = magnet->system()->grid().size().z;
+#ifdef MUMAXPLUS_V15
+  const bool eligible = nz == 1 || (nz > 1 && volumeOption("MUMAXPLUS_VOLUME_EXCHANGE"));
+#else
+  const bool eligible = nz == 1;
+#endif
+  return eligible && !magnet->isSublattice() &&
          magnet->system()->geometry().size() == 0 &&
          magnet->world()->mastergrid().size() == int3{0, 0, 0} &&
          !magnet->aex.isDynamic() && magnet->aex.isUniform() &&
@@ -271,13 +281,55 @@ static __global__ void k_uniformFilmExchange(CuField h, const CuField m,
   h.setVectorInCell(i, sum / msat + bias);
 }
 
-Field evalUniformFilmExchange(const Ferromagnet* magnet, real3 bias) {
+#ifdef MUMAXPLUS_V15
+#include "volumeexchange.cuh"
+
+// The quotient estimate differs from floor(i/d) by at most one for
+// 0 <= i < 2^31, including d = 1. Correct the residue, not the quotient.
+struct VolumePeriod {
+  unsigned d, inv;
+  explicit VolumePeriod(int length) : d(length), inv(UINT_MAX / d) {}
+  __device__ unsigned remainder(unsigned i) const {
+    const unsigned q = (static_cast<unsigned long long>(i) * inv) >> 32;
+    const unsigned r = i - q*d;
+    return r >= d ? r - d : r;
+  }
+};
+
+// Unmasked, homogeneous, nonperiodic ferromagnet without DMI. Skip the
+// missing neighbors exactly as in the film case. Do not wrap across layers.
+static __global__ void k_uniformVolumeExchange(CuField h, const CuField m,
+                                               VolumePeriod row, VolumePeriod plane,
+                                               int n, real3 w, real msat, real3 bias) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  const int x = row.remainder(i);
+  const int local = plane.remainder(i);
+  const int nx = row.d, xy = plane.d;
+  const real3 center = m.vectorAt(i);
+  const auto sum = volumeExchangeSum(m, center, i, x, local, nx, xy, n, w);
+  h.setVectorInCell(i, sum / msat + bias);
+}
+#endif
+
+Field evalUniformExchange(const Ferromagnet* magnet, real3 bias) {
   Field h(magnet->system(), 3);
   const int n = h.grid().ncells();
   const real3 c = magnet->cellsize();
   const real twiceA = 2 * magnet->aex.getUniformValue();
   const real wx = twiceA * (1 / (c.x * c.x));
   const real wy = twiceA * (1 / (c.y * c.y));
+#ifdef MUMAXPLUS_V15
+  const int3 size = h.grid().size();
+  if (size.z > 1) {
+    const real wz = twiceA * (1 / (c.z * c.z));
+    cudaLaunch(n, k_uniformVolumeExchange, h.cu(), magnet->magnetization()->field().cu(),
+               VolumePeriod(size.x), VolumePeriod(size.x * size.y), n,
+               real3{wx, wy, wz}, magnet->msat.getUniformValue(), bias);
+    return h;
+  }
+#endif
   cudaLaunch(n, k_uniformFilmExchange, h.cu(), magnet->magnetization()->field().cu(),
              h.grid().size().x, n, wx, wy, magnet->msat.getUniformValue(), bias);
   return h;
@@ -286,8 +338,8 @@ Field evalUniformFilmExchange(const Ferromagnet* magnet, real3 bias) {
 
 Field evalExchangeField(const Ferromagnet* magnet) {
 #ifdef MUMAXPLUS_V10
-  if (canUseUniformFilmExchange(magnet))
-    return evalUniformFilmExchange(magnet, real3{0, 0, 0});
+  if (canUseUniformExchange(magnet))
+    return evalUniformExchange(magnet, real3{0, 0, 0});
 #endif
   Field hField(magnet->system(), 3);
 

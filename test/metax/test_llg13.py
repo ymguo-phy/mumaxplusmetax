@@ -6,7 +6,7 @@ import pytest
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V13", "V14"), reason="V13 LLG fusion")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V13", "V14", "V15"), reason="V13 LLG fusion")
 TOL = 4e-6 if mx.FP_PRECISION == "SINGLE" else 2e-13
 CELL = (2.1e-9, 1.7e-9, 2.4e-9)
 

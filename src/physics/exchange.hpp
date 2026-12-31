@@ -8,9 +8,9 @@ class Field;
 bool exchangeAssuredZero(const Ferromagnet*);
 Field evalExchangeField(const Ferromagnet*);
 #ifdef MUMAXPLUS_V10
-// Only call evalUniformFilmExchange when the current magnet passes this guard.
-bool canUseUniformFilmExchange(const Ferromagnet*);
-Field evalUniformFilmExchange(const Ferromagnet*, real3 bias);
+// Only call evalUniformExchange when the current magnet passes this guard.
+bool canUseUniformExchange(const Ferromagnet*);
+Field evalUniformExchange(const Ferromagnet*, real3 bias);
 #endif
 Field evalExchangeEnergyDensity(const Ferromagnet*);
 real evalExchangeEnergy(const Ferromagnet*);

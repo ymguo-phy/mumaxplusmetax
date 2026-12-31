@@ -8,7 +8,7 @@ import pytest
 
 import mumaxplus as mx
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V14", reason="V14 FFT cache")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V14", "V15"), reason="V14 FFT cache")
 
 
 @pytest.fixture(autouse=True)

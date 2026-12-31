@@ -64,6 +64,10 @@ class StrayFieldExecutor {
   // On false, leave the partial field intact for the ordinary demag path.
   virtual bool tryFinishLlg(Field&, const Ferromagnet*) const { return false; }
 #endif
+#ifdef MUMAXPLUS_V15
+  // Unlike tryFinishLlg, the destination has no partial field yet.
+  virtual bool tryUniformExchangeLlg(Field&, const Ferromagnet*) const { return false; }
+#endif
 
   /** Return the method of the executor. */
   virtual Method method() const = 0;
@@ -170,6 +174,9 @@ class StrayField : public FieldQuantity {
 #endif
 #ifdef MUMAXPLUS_V13
   bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const;
+#endif
+#ifdef MUMAXPLUS_V15
+  bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const;
 #endif
 
   /** Return true if one can be sure that the stray field is exactly zero. */

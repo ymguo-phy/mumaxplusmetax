@@ -33,6 +33,9 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
   void accumulate(Field& out) const override;
 #ifdef MUMAXPLUS_V13
   bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const override;
+#ifdef MUMAXPLUS_V15
+  bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const override;
+#endif
 #endif
 #else
   StrayFieldFFTExecutor(const Magnet* magnet,
@@ -67,7 +70,11 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
  private:
   void releaseResources() noexcept;
 #ifdef MUMAXPLUS_V11
-#ifdef MUMAXPLUS_V13
+#ifdef MUMAXPLUS_V15
+  bool film_ = false, fuseFilm_ = false;
+  void transform(Field& out, bool add, const Ferromagnet* llg = nullptr,
+                 bool exchange = false) const;
+#elif defined(MUMAXPLUS_V13)
   void transform(Field& out, bool add, const Ferromagnet* llg = nullptr) const;
 #else
   void transform(Field& out, bool add) const;

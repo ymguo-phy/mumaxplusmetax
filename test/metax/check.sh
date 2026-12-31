@@ -13,8 +13,8 @@ case "$stage" in
   *) echo "Expected host, probe, compile, full, compare, compare04 or compare05" >&2; exit 2 ;;
 esac
 case "$variant" in
-  BASELINE|V03|V04|V05|V06|V07|V08|V09|V10|V11|V12|V13|V14) ;;
-  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03, V04, V05, V06, V07, V08, V09, V10, V11, V12, V13 or V14" >&2; exit 2 ;;
+  BASELINE|V03|V04|V05|V06|V07|V08|V09|V10|V11|V12|V13|V14|V15) ;;
+  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03, V04, V05, V06, V07, V08, V09, V10, V11, V12, V13, V14 or V15" >&2; exit 2 ;;
 esac
 if [[ "$stage" == host ]]; then
   cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DMUMAXPLUS_VARIANT="$variant" -DCMAKE_BUILD_TYPE=Release
@@ -124,17 +124,20 @@ if [[ "$stage" == compile ]]; then
   exit 0
 fi
 extra_tests=()
-if [[ "$variant" == V11 || "$variant" == V12 || "$variant" == V13 || "$variant" == V14 ]]; then
+if [[ "$variant" == V11 || "$variant" == V12 || "$variant" == V13 || "$variant" == V14 || "$variant" == V15 ]]; then
   extra_tests+=(test/metax/test_fft11.py)
 fi
-if [[ "$variant" == V12 || "$variant" == V13 || "$variant" == V14 ]]; then
+if [[ "$variant" == V12 || "$variant" == V13 || "$variant" == V14 || "$variant" == V15 ]]; then
   extra_tests+=(test/metax/test_fft12.py)
 fi
-if [[ "$variant" == V13 || "$variant" == V14 ]]; then
+if [[ "$variant" == V13 || "$variant" == V14 || "$variant" == V15 ]]; then
   extra_tests+=(test/metax/test_fft13.py test/metax/test_llg13.py)
 fi
-if [[ "$variant" == V14 ]]; then
+if [[ "$variant" == V14 || "$variant" == V15 ]]; then
   extra_tests+=(test/metax/test_cache14.py test/metax/test_volume14.py)
+fi
+if [[ "$variant" == V15 ]]; then
+  extra_tests+=(test/metax/test_integrator15.py test/metax/test_profile15.py test/metax/test_film15.py)
 fi
 "$py" -m pytest -qs test/metax/test_physics.py test/metax/reduction_test.py test/metax/test_v03.py \
   test/test_gamma.py test/test_strayfield.py test/metax/test_fft04.py test/metax/test_rk04.py \

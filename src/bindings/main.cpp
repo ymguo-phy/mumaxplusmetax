@@ -3,6 +3,9 @@
 #ifdef MUMAXPLUS_V13
 #include "ffttune.hpp"
 #endif
+#ifdef MUMAXPLUS_V15
+#include "fftprofile.hpp"
+#endif
 
 namespace {
 // Deliberately lazy. Building and importing on SDK-only hosts must still work.
@@ -34,6 +37,29 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
   m.attr("FP_PRECISION") = FP_PRECISION;
   m.def("synchronize", &synchronizeGpu, "Wait for the MuMax+ stream.");
   m.def("runtime_device", &runtimeDevice, "Identify the device used by this extension.");
+#ifdef MUMAXPLUS_V15
+  m.def("fft_profile_start", &fftprofile::start, py::arg("max_calls") = 128,
+        "Preallocate events for 1 to 1024 FFT convolutions on this thread.");
+  m.def("fft_profile_stop", []() {
+    py::list records;
+    for (const auto& sample : fftprofile::stop()) {
+      py::dict record;
+      const auto& dims = sample.fftXYZ;
+      record["fft_xyz"] = py::make_tuple(dims[0], dims[1], dims[2]);
+      record["mode"] = py::str(sample.mode);
+      record["fused_exchange"] = sample.fusedExchange;
+      record["pad_us"] = sample.us[0];
+      record["forward_us"] = sample.us[1];
+      record["tensor_us"] = sample.us[2];
+      record["inverse_us"] = sample.us[3];
+      record["crop_us"] = sample.us[4];
+      records.append(record);
+    }
+    return records;
+  }, "Wait on the MuMax+ stream and return per-convolution event intervals "
+     "in microseconds. Excludes tuning and plan creation. Call from the "
+     "thread that started profiling. Exceeding max_calls raises here.");
+#endif
 #ifdef MUMAXPLUS_V13
   m.def("fft_tuning_info", []() {
     py::list records;
