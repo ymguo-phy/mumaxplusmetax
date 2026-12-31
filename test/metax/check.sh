@@ -13,8 +13,8 @@ case "$stage" in
   *) echo "Expected host, probe, compile, full, compare, compare04 or compare05" >&2; exit 2 ;;
 esac
 case "$variant" in
-  BASELINE|V03|V04|V05|V06|V07|V08) ;;
-  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03, V04, V05, V06, V07 or V08" >&2; exit 2 ;;
+  BASELINE|V03|V04|V05|V06|V07|V08|V09) ;;
+  *) echo "Expected MUMAXPLUS_VARIANT=BASELINE, V03, V04, V05, V06, V07, V08 or V09" >&2; exit 2 ;;
 esac
 if [[ "$stage" == host ]]; then
   cmake -S . -B "$root/host" -DMUMAXPLUS_HOST_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
@@ -127,4 +127,5 @@ fi
   test/test_gamma.py test/test_strayfield.py test/metax/test_fft04.py test/metax/test_rk04.py \
   test/metax/test_rk05.py test/metax/test_bias06.py \
   test/metax/test_fft07.py \
-  test/metax/test_demag08.py
+  test/metax/test_demag08.py \
+  test/metax/test_reduce09.py

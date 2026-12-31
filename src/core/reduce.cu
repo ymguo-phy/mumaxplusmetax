@@ -11,9 +11,9 @@
 #include "rkfusion.hpp"
 #endif
 
-#ifdef MUMAXPLUS_OPTIMIZED
 namespace {
 
+#ifdef MUMAXPLUS_OPTIMIZED
 // Keep small grids on the original one-block path. Cap partials at one
 // block so the second pass needs only one load per thread, even on huge grids.
 constexpr int twoPassThreshold = 4096;
@@ -23,12 +23,60 @@ unsigned int partialCount(unsigned int n) {
   const unsigned int requested = (n + cellsPerBlock - 1) / cellsPerBlock;
   return requested < BLOCKDIM ? requested : BLOCKDIM;
 }
+#endif
 
 enum class Reduction { MaxAbs, MaxNorm, Average, Dot };
+
+#ifdef MUMAXPLUS_V09
+// Native MACA shuffles take a 64-bit mask. CUDA provides a 32-lane reference.
+#ifdef MUMAXPLUS_METAX
+constexpr int waveWidth = 64;
+constexpr unsigned long long waveMask = ~0ULL;
+#else
+constexpr int waveWidth = 32;
+constexpr unsigned int waveMask = ~0U;
+#endif
+constexpr int maxScratchSize = BLOCKDIM / waveWidth;
+static_assert(BLOCKDIM % waveWidth == 0 && maxScratchSize <= waveWidth,
+              "Maximum reduction requires full waves and one final wave");
+
+// Every lane executes each shuffle. Only lane zero consumes the final maximum.
+// The input scan starts at zero and rejects NaNs with the same comparison.
+template <int count>
+__device__ inline real waveMaximum(real value) {
+#pragma unroll
+  for (int step = count / 2; step > 0; step >>= 1) {
+    const real other = __shfl_down_sync(waveMask, value, step, waveWidth);
+    if (other > value)
+      value = other;
+  }
+  return value;
+}
+#else
+constexpr int maxScratchSize = BLOCKDIM;
+#endif
+
+template <Reduction op>
+constexpr int scratchSize = (op == Reduction::MaxAbs || op == Reduction::MaxNorm)
+                                ? maxScratchSize
+                                : BLOCKDIM;
 
 template <Reduction op>
 __device__ inline real reduceBlock(real value, real* shared) {
   const unsigned int tid = threadIdx.x;
+#ifdef MUMAXPLUS_V09
+  if (op == Reduction::MaxAbs || op == Reduction::MaxNorm) {
+    value = waveMaximum<waveWidth>(value);
+    if (tid % waveWidth == 0)
+      shared[tid / waveWidth] = value;
+    __syncthreads();
+    if (tid < waveWidth) {
+      const real partial = tid < maxScratchSize ? shared[tid] : real(0);
+      return waveMaximum<maxScratchSize>(partial);
+    }
+    return real(0);
+  }
+#endif
   shared[tid] = value;
   __syncthreads();
   for (unsigned int step = BLOCKDIM / 2; step > 0; step >>= 1) {
@@ -46,10 +94,11 @@ __device__ inline real reduceBlock(real value, real* shared) {
   return shared[0];
 }
 
+#ifdef MUMAXPLUS_OPTIMIZED
 template <Reduction op>
 __global__ void k_fieldPartials(real* partials, CuField f, int comp, CuField g,
                                 unsigned int blocksPerComponent) {
-  __shared__ real scratch[BLOCKDIM];
+  __shared__ real scratch[scratchSize<op>];
   const unsigned int ncells = f.system.grid.ncells();
   unsigned int tile = blockIdx.x;
   if (op == Reduction::Average) {
@@ -90,7 +139,7 @@ __global__ void k_fieldPartials(real* partials, CuField f, int comp, CuField g,
 template <Reduction op>
 __global__ void k_finishReduction(const real* partials, unsigned int count,
                                   int cellsInGeo, real* output) {
-  __shared__ real scratch[BLOCKDIM];
+  __shared__ real scratch[scratchSize<op>];
   const unsigned int index = blockIdx.x * count + threadIdx.x;
   const real value = threadIdx.x < count ? partials[index] : real(0);
   real result = reduceBlock<op>(value, scratch);
@@ -121,15 +170,15 @@ real reduceLargeField(const Field& field, int comp = 0, const Field* other = nul
   return result;
 }
 
-}  // namespace
 #endif
+}  // namespace
 
 #ifdef MUMAXPLUS_V05
 // Accumulate the embedded error directly in registers and reduce the norm.
 // No zero fill, intermediate error field, or extra read of that field.
 __global__ void k_rkErrorPartials(real* partials, CuSystem system, RKTerms terms,
                                   unsigned int blocks) {
-  __shared__ real scratch[BLOCKDIM];
+  __shared__ real scratch[maxScratchSize];
   const unsigned int n = system.grid.ncells();
   real maximum = 0;
   for (unsigned int i = blockIdx.x * blockDim.x + threadIdx.x; i < n;
@@ -165,7 +214,7 @@ real maxRKError(CuSystem system, const RKTerms& terms) {
 
 __global__ void k_maxAbsValue(real* result, CuField f) {
   // Reduce to a block
-  __shared__ real sdata[BLOCKDIM];
+  __shared__ real sdata[maxScratchSize];
   int ncells = f.system.grid.ncells();
   int tid = threadIdx.x;
   real threadValue = 0.0;
@@ -177,21 +226,9 @@ __global__ void k_maxAbsValue(real* result, CuField f) {
       threadValue = value > threadValue ? value : threadValue;
     }
   }
-  sdata[tid] = threadValue;
-  __syncthreads();
-
-  // Reduce the block
-  for (unsigned int s = BLOCKDIM / 2; s > 0; s >>= 1) {
-    if (tid < s)
-      if (sdata[tid + s] > sdata[tid])
-        sdata[tid] = sdata[tid + s];
-    __syncthreads();
-  }
-  // TODO: check if loop unrolling makes sense here
-
-  // Set the result
+  const real maximum = reduceBlock<Reduction::MaxAbs>(threadValue, sdata);
   if (tid == 0)
-    *result = sdata[0];
+    *result = maximum;
 }
 
 real maxAbsValue(const Field& f) {
@@ -211,7 +248,7 @@ real maxAbsValue(const Field& f) {
 
 __global__ void k_maxVecNorm(real* result, CuField f) {
   // Reduce to a block
-  __shared__ real sdata[BLOCKDIM];
+  __shared__ real sdata[maxScratchSize];
   int ncells = f.system.grid.ncells();
   int tid = threadIdx.x;
   real threadValue = 0.0;
@@ -224,21 +261,9 @@ __global__ void k_maxVecNorm(real* result, CuField f) {
     if (cellNorm > threadValue)
       threadValue = cellNorm;
   }
-  sdata[tid] = threadValue;
-  __syncthreads();
-
-  // Reduce the block
-  for (unsigned int s = BLOCKDIM / 2; s > 0; s >>= 1) {
-    if (tid < s)
-      if (sdata[tid + s] > sdata[tid])
-        sdata[tid] = sdata[tid + s];
-    __syncthreads();
-  }
-  // TODO: check if loop unrolling makes sense here
-
-  // Set the result
+  const real maximum = reduceBlock<Reduction::MaxNorm>(threadValue, sdata);
   if (tid == 0)
-    *result = sdata[0];
+    *result = maximum;
 }
 
 real maxVecNorm(const Field& f) {
