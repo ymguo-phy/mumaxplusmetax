@@ -3,6 +3,12 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V13 film FFT tuning and fused LLG torque
+
+- Preserved [V12 at 5caa794](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.12-frozen). [Tested commit 853650b](https://github.com/ymguo-phy/mumaxplusmetax/commit/853650b9b9b8a4195b1ca5ba40310e3e9b3f1652) adds on-device FFT selection and a fused crop, accumulation and torque kernel. The release also accepts V12 and V13 in the Python build entry point.
+- On C550, the 513×257 FP64 film selected 1152×540 in all six rounds. Its field and step ran 1.580× and 1.465× faster. The estimated crossover was 66 steps. FP32 kept 1050×540 and gained 1.050× per step with both features enabled. For that FP32 case, use `MUMAXPLUS_FFT_TUNE=off` to skip the 75 ms search. The regular FP32 film's separate field setup was 1.65% slower.
+- V13 passed 211 tests per precision on C550 and RTX 5070 Ti. [Raw timings and checks](test/metax/results/v0.13/), [build instructions](METAX.md), [report](reports/v0.13/MuMaxPlus-MetaX-v0.13.pdf) and [editable LaTeX](reports/v0.13/MuMaxPlus-MetaX-v0.13.tex) include the two switches, negative results and numerical limits. Run XeLaTeX twice in `reports/v0.13/` using the supplied original ElegantBook 4.3 class and assets.
+
 ## 2026-12-31 · V12 spectral tensor and batched FFT setup
 
 - Preserved [V11 at dde0a18](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.11-frozen). At `ffb046a`, center zero lag at the first FFT slot for eligible self fields, reuse the three-plane plan for two setup batches and pre-scale the real tensor. This halves tensor spectrum storage in both precisions. Retain complex spectra for displaced grids, periodic images and nondefault parameters.

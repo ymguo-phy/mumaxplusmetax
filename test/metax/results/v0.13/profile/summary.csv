@@ -1,0 +1,5 @@
+precision,case,x,y,per_mode_rhs,crop_plus_llg_ns,fused_ns,ratio,turns_faster
+SINGLE,film,1024,512,288,4702.0,2624.0,1.79192073,6
+SINGLE,odd_film,1080,576,288,4800.0,2656.0,1.80722892,6
+DOUBLE,film,1024,512,288,15679.0,13664.0,1.1474678,6
+DOUBLE,odd_film,1050,576,288,19679.0,14560.0,1.35157967,6

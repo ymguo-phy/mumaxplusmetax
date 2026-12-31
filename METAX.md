@@ -2,6 +2,70 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.13 FFT 网格自动调优与退磁场、LLG 力矩融合
+
+[开发报告（PDF）](reports/v0.13/MuMaxPlus-MetaX-v0.13.pdf) · [LaTeX 源稿](reports/v0.13/MuMaxPlus-MetaX-v0.13.tex) · [实测数据](test/metax/results/v0.13/) · [单因素对照](test/metax/results/v0.13/diagnostics.csv) · [首次开销](test/metax/results/v0.13/break-even.csv)
+
+[V0.12 冻结标签](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.12-frozen)指向 `5caa794`。[对照源码](https://github.com/ymguo-phy/mumaxplusmetax/commit/853650b9b9b8a4195b1ca5ba40310e3e9b3f1652) 使用同一源码树的 V12 和 V13 CMake 配置。发布分支还补齐了 `setup.py` 对这两个选项的识别。直接构建默认仍为 BASELINE。
+
+### 同卡复测
+
+按下方环境说明安装 Linux 依赖和 GPU SDK，初始化 pybind11 子模块，然后在仓库根目录执行
+
+```bash
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V13
+export MUMAXPLUS_BUILD_ROOT="$PWD/build/check-v13"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+unset MUMAXPLUS_FFT_TUNE MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh || exit 1
+for variant in V12 V13; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+- `MUMAXPLUS_FFT_TUNE=auto` 默认开启。针对部分开放边界单层自场，在第一次需要 FFT 计划时测量候选网格。改用 `off` 保留 V12 网格策略。短任务请先查看首次开销。
+- 若显式设置 `MUMAXPLUS_FFT_PADDING`、`MUMAXPLUS_FFT_RANK` 或 `MUMAXPLUS_FFT_TENSOR`，V13 尊重手动策略并绕过调优。请在创建磁体前设置开关，首次求场前读取同一对象的 `.kernel` 会固定网格。之后可用 `mumaxplus._cpp.fft_tuning_info()` 查看已选尺寸、候选耗时和进程内缓存命中次数。
+- `MUMAXPLUS_FUSE_LLG=1` 默认开启。静态参数、退磁为末项的铁磁体自身 FFT 可在逆变换裁剪时完成 LLG 力矩。设为 `0` 可关闭。单独求场、子晶格和需要后续场项的模型仍按原顺序计算。
+- JSON 的 `fft_padding` 记录基准策略。实际形状见 `kernel_shape_zyx`，各轮选择见 `fft_tuning`。主对照轮换两版顺序。额外的三组诊断轮换开关顺序，和主计时分开保存。
+
+### 离线复核
+
+```bash
+d=test/metax/results/v0.13
+python -B "$d/audit.py"
+python -B "$d/break_even.py"
+python -B "$d/bypass/audit_off.py"
+python -B "$d/profile/audit_llg.py"
+```
+
+四个脚本仅需 Python 标准库。前两项从四组 JSON 核对逐轮网格、单因素诊断、中位数、误差和首次开销。后两项检查 CUDA 双开关关闭后的数值，以及 CUPTI 记录的实际核序列。以 `break-even.csv` 的 pooled 行估算步数，若稳态不节省时间则留空。单次计时受负载和频率影响。
+
+### 可选的 RTX 5070 Ti 交叉检查
+
+建立一个含 `src/` 源码树和 `out/` 构建目录的工作区，`ROOT` 取该工作区绝对路径。用上文步骤构建 CUDA 两个版本，后端改为 `CUDA`、构建目录改为 `$ROOT/out`、设备筛选改为 `5070 Ti`。以下轨迹和 CUPTI 收集脚本固定核对该 CUDA 设备。采集器需要 CUDA 12.8 和兼容 CUPTI，可通过 `CUDA_HOME` 和 `CUPTI_ROOT` 指定目录。
+
+```bash
+cd "$ROOT/src"
+d=test/metax/results/v0.13
+result=$(mktemp -d "$ROOT/out/extra-XXXXXXXX")
+python -B "$d/trajectory.py" "$ROOT" "$result/trajectory.csv"
+mkdir "$result/profile"
+cp "$d"/profile/{llg_activity.cpp,build_activity.sh,profile_llg.py} "$result/profile/"
+bash "$result/profile/build_activity.sh"
+python -B "$result/profile/profile_llg.py" "$ROOT" "$result/llg.csv"
+for fp in SINGLE DOUBLE; do
+  MUMAXPLUS_FFT_TUNE=off MUMAXPLUS_FUSE_LLG=0 \
+    python -B test/metax/compare_device.py --backend CUDA --build "$ROOT/out" \
+      --candidate V13 --precision "$fp" --rounds 2 --repeats 5 \
+      --output "$result/bypass-$fp.json" || exit 1
+done
+```
+
 ## V0.12 频域退磁张量与批量初始化
 
 [开发报告（PDF）](reports/v0.12/MuMaxPlus-MetaX-v0.12.pdf) · [LaTeX 源稿](reports/v0.12/MuMaxPlus-MetaX-v0.12.tex) · [采样与复算](test/metax/results/v0.12/) · [回归记录](test/metax/results/v0.12/checks.csv)

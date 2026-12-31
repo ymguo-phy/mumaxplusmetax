@@ -6,6 +6,10 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
+V13 measures FFT grids for irregular open films and fuses demagnetization cropping with LLG torque when the demagnetizing field is the last term. Select `MUMAXPLUS_VARIANT=V13` for the [paired V12 and V13 protocol](METAX.md). The [frozen V12 source](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.12-frozen) remains available.
+
+[V0.13 中文开发报告（PDF）](reports/v0.13/MuMaxPlus-MetaX-v0.13.pdf) · [LaTeX source](reports/v0.13/MuMaxPlus-MetaX-v0.13.tex) · [C550 and CUDA timings](test/metax/results/v0.13/timings.csv) · [First-use costs](test/metax/results/v0.13/break-even.csv) · [Independent switches](test/metax/results/v0.13/diagnostics.csv)
+
 V12 uses real tensor coefficients for open, same-grid demagnetization with the default kernel parameters. It reuses the three-component FFT plan during setup and exploits reflection symmetry in the far field. Set `MUMAXPLUS_VARIANT=V12` to run [paired V11 and V12 tests](METAX.md). The [frozen V11 source](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.11-frozen) remains available.
 
 [V0.12 中文开发报告（PDF）](reports/v0.12/MuMaxPlus-MetaX-v0.12.pdf) · [LaTeX source](reports/v0.12/MuMaxPlus-MetaX-v0.12.tex) · [C550 and CUDA measurements](test/metax/results/v0.12/) · [CUDA kernel timings](test/metax/results/v0.12/matrix.csv)
