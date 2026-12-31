@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V16 double-precision FFT planning, workspace reuse and 3D tuning
+
+- Preserved [V15 at c51cb93](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.15-frozen). [Tested commit 5c8af05](https://github.com/ymguo-phy/mumaxplusmetax/commit/5c8af05be729a9544658ac506e0483aaccdf7190) shares compatible FP64 plan pairs and scratch buffers across live executors. Open 3D self fields can benchmark and cache padded FFT dimensions.
+- On one C550, V16 passed 339 checks per precision. For FP64 grids 105×63×9 and 98×56×12, step time fell by 11.18% and 13.12% and field time by 13.59% and 15.53% over V15. The first search took an estimated 358 and 138 steps to amortize. The three fixed grids showed less than 0.30% change in FP64 step time. All 30 second models reused the existing FP64 plan pair. C550 buffer savings are calculated from plan sizes.
+- The CUDA allocation trace showed 48.375 MiB and 40.922 MiB less live device memory requested for two simultaneous models on 128×64×8 and 96×48×12. [CUPTI measurements](test/metax/results/v0.16/profile/) are specific to the tested RTX 5070 Ti.
+- See the [build guide](METAX.md), [paired data and checks](test/metax/results/v0.16/), [report](reports/v0.16/MuMaxPlus-MetaX-v0.16.pdf) and [editable LaTeX](reports/v0.16/MuMaxPlus-MetaX-v0.16.tex). Compile twice with XeLaTeX in `reports/v0.16/` using the included ElegantBook 4.3 assets.
+
 ## 2027-01-01 · V15 full 3D integration, fused film torque and FFT profiling
 
 - Preserved [V14 at 70c2cd0](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.14-frozen). [Tested commit b7417d5](https://github.com/ymguo-phy/mumaxplusmetax/commit/b7417d52ba2f009aa66d4dced64a1085775ea9a4) adds 3D vector snapshots, Runge–Kutta kernels for one to five terms, uniform exchange fused with FFT cropping and torque, and opt-in timing of five convolution stages.

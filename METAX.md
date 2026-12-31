@@ -2,6 +2,88 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.16 双精度 FFT 计划、三维调优与工作区
+
+[开发报告](reports/v0.16/MuMaxPlus-MetaX-v0.16.pdf) · [LaTeX 源稿](reports/v0.16/MuMaxPlus-MetaX-v0.16.tex) · [版本计时](test/metax/results/v0.16/fft-summary.csv) · [三维候选](test/metax/results/v0.16/fft-trials.csv) · [计划和工作区](test/metax/results/v0.16/fft-plans.csv) · [256 步轨迹](test/metax/results/v0.16/fft-trajectory.csv)
+
+原版 [V0.15](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.15-frozen) 冻结在 `c51cb93`。本轮用同一份[实测代码](https://github.com/ymguo-phy/mumaxplusmetax/commit/5c8af05be729a9544658ac506e0483aaccdf7190) 分别构建 V15 和 V16。在编译前显式选择 `MUMAXPLUS_VARIANT=V16`，直接构建默认仍为 BASELINE。使用新的构建目录，分开保存不同后端、版本与精度的绑定。
+
+### Linux 同机复测
+
+准备好下文的 Linux 依赖、Python 和 SDK 后，在仓库根目录执行。要切换到 CUDA，请把后端改为 `CUDA`，并将设备筛选改为实际 GPU 名称中可识别的一段。长线检查单独运行。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V16
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d)"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PLAN MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+unset MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FFT_FILM MUMAXPLUS_VOLUME_EXCHANGE MUMAXPLUS_VOLUME_RK
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh || exit 1
+for variant in V15 V16; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+脚本分别输出两种精度的 JSON，目录显示在 `Results` 行。只运行双精度可指定 `MUMAXPLUS_VERIFY_PRECISIONS=DOUBLE` 并将长线命令内的精度循环改为仅 DOUBLE。对照脚本会清除继承的 FFT 开关，给候选版本准备独立的临时磁盘缓存，按默认配置比较两个版本。
+
+### 控制运行策略
+
+以下选项在创建世界和磁体前设置。切换选项后重新创建模型，确保重新规划。缓存目录需要对运行进程可写。
+
+| 变量 | 默认值 | 可选设置 |
+|---|---|---|
+| `MUMAXPLUS_FFT_PLAN` | `auto` | 双精度二维和三维实谱优先复用正逆工作区、相同布局的计划对和复谱。设为 `shared` 让 FFT 库管理工作区，同时共享计划和复谱。设为 `off` 恢复独立分配。 |
+| `MUMAXPLUS_FFT_TUNE` | `auto` | 三维默认仅搜索含 2、3、5 以外质因子的合格网格。`full` 也测量规则网格并使用完整预算。`off` 禁用搜索，三维恢复原始紧凑尺寸。 |
+| `MUMAXPLUS_FFT_CACHE` | 用户缓存目录 | 可指定独立绝对目录。设为 `off` 关闭磁盘缓存，当前进程仍可复用网格记录。 |
+
+三维自动搜索适用于同网格、无周期镜像、默认退磁核、各轴至少 4 格、总计 32768 至 1048576 个物理单元的三维实谱。设置 `MUMAXPLUS_FFT_PADDING`、`MUMAXPLUS_FFT_RANK`、`MUMAXPLUS_FFT_TENSOR` 或 `MUMAXPLUS_FFT_VOLUME` 会绕过三维搜索。在首次实际规划前读取退磁核也会固定其尺寸。在 mcFFT 上处理含大质因子的网格时，建议保留自动策略。默认筛掉超出原体积 25% 的额外候选。若最小兼容尺寸已超过此预算，保留该尺寸而跳过测量。
+
+### 读取计划和缓存信息
+
+在已安装的 V16 双精度环境中运行以下示例。计划只在执行器存活期间共享，示例保留两个同形模型。
+
+```python
+import mumaxplus as mx
+
+def make():
+    w = mx.World((3e-9,) * 3)
+    m = mx.Ferromagnet(w, mx.Grid((105, 63, 9)))
+    m.msat = 8e5
+    m.magnetization = (0.6, 0, 0.8)
+    m.demag_field.eval()
+    return w, m
+
+print(mx._cpp.fft_plan_info())
+one = make()
+print(mx._cpp.fft_plan_info())
+two = make()
+print(mx._cpp.fft_plan_info())
+for r in mx._cpp.fft_tuning_info():
+    print(r["shape_xyz"], r["selected_xyz"], r["source"], r["probe_ms"])
+```
+
+`hits` 指已有计划对的累计复用次数，`explicit_live` 表示启用手动工作区的活跃计划对数。`saved_bytes` 是与独立分配相比少请求的工作区与频谱字节数。库自动管理的内部显存不计入该字段。调优信息里的 `source` 与 `cache_status` 显示网格结果是否来自磁盘。`probe_ms` 保留原搜索成本，命中后的实际查找时间见 `elapsed_ms`。
+
+### 核对数据和文档
+
+从包含数据的发布分支或报告包根目录运行 `python -B test/metax/results/v0.16/check_release.py`。使用 Python 3.10 或更新版本并保留断言，无需 GPU。该命令检查七张计时与误差表、[启动顺序与首用成本](test/metax/results/v0.16/fft-sensitivity.csv)、[回归](test/metax/results/v0.16/checks.csv)、[长线](test/metax/results/v0.16/long-line.csv)和 [CUDA 分配记录](test/metax/results/v0.16/profile/summary.csv)。
+
+使用已构建的 CUDA 双精度 V15 和 V16 复测内存分配时，准备 CUDA 12.8 与 CUPTI，并设置 `CUDA_HOME`、`CUPTI_ROOT`。输出文件必须是新路径。
+
+```bash
+bash test/metax/results/v0.16/profile/profile_memory.sh \
+    "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/cupti-memory.csv"
+```
+
+进入 `reports/v0.16/`，对 `MuMaxPlus-MetaX-v0.16.tex` 连续运行两遍 XeLaTeX 即可生成 PDF，使用随附的原版 ElegantBook 4.3 模板。
+
 ## V0.15 三维完整积分步、薄膜优化和 mcFFT 分阶段计时
 
 [开发报告（PDF）](reports/v0.15/MuMaxPlus-MetaX-v0.15.pdf) · [可编译 LaTeX 源稿](reports/v0.15/MuMaxPlus-MetaX-v0.15.tex) · [薄膜专题（PDF）](reports/v0.15/MuMaxPlus-MetaX-v0.15-film.pdf) · [专题源稿](reports/v0.15/MuMaxPlus-MetaX-v0.15-film.tex) · [三维完整步进](test/metax/results/v0.15/step-summary.csv) · [薄膜步进与场算子](test/metax/results/v0.15/film-summary.csv) · [逐步卷积计时](test/metax/results/v0.15/phase-summary.csv)
