@@ -1,0 +1,9 @@
+precision,case,samples_per_variant,v11_ns,v12_ns,speedup
+SINGLE,demag_field,256,6111.0,5408.0,1.1299926
+SINGLE,odd_demag_field,256,6464.0,6111.0,1.05776469
+SINGLE,large_demag_field,256,46846.0,21183.0,2.21149035
+SINGLE,volume_demag_field,256,7936.0,5984.0,1.32620321
+DOUBLE,demag_field,256,29248.0,11295.0,2.58946436
+DOUBLE,odd_demag_field,256,31935.0,14175.5,2.25283059
+DOUBLE,large_demag_field,256,163933.0,114410.0,1.43285552
+DOUBLE,volume_demag_field,256,47936.0,16255.0,2.94900031

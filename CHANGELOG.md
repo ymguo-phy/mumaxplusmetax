@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2026-12-31 · V12 spectral tensor and batched FFT setup
+
+- Preserved [V11 at dde0a18](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.11-frozen). At `ffb046a`, center zero lag at the first FFT slot for eligible self fields, reuse the three-plane plan for two setup batches and pre-scale the real tensor. This halves tensor spectrum storage in both precisions. Retain complex spectra for displaced grids, periodic images and nondefault parameters.
+- Reflect the far-field polynomial on eligible open grids. Preserve near-field Newell summation. Fixed the separate periodic-boundary comparison to repeat one discrete mask, with the original tolerance and an explicit zero-field check outside the geometry.
+- C550 and RTX 5070 Ti each passed [171 V11 and 186 V12 tests per precision](test/metax/results/v0.12/checks.csv) plus isolated long-line checks. In six paired C550 rounds, setup through first evaluation on a 512×256 film was 1.704× faster in FP32 and 1.630× faster in FP64. The FP64 volume field was 1.041× faster. The FP64 odd-film step was 0.996× and the FP64 bias-only step was 0.951×.
+- [Measured timings](test/metax/results/v0.12/), [Chinese report](reports/v0.12/MuMaxPlus-MetaX-v0.12.pdf) and [editable source](reports/v0.12/MuMaxPlus-MetaX-v0.12.tex). Run XeLaTeX twice in `reports/v0.12/` with the supplied original ElegantBook 4.3 class and assets.
+
 ## 2026-12-31 · V11 mcFFT compatibility and demagnetizing fields
 
 - Preserved [V10 at 6a2c270](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.10-frozen). At `211f3ef`, V11 defers FFT plans, uses a 1D plan for single rows and defaults to smooth film padding on MetaX. It also fixes far-field integer overflow and refreshes standalone stray fields after periodic boundary changes.

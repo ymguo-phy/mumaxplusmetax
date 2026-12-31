@@ -4,6 +4,8 @@
 
 ## V0.12 频域退磁张量与批量初始化
 
+[开发报告（PDF）](reports/v0.12/MuMaxPlus-MetaX-v0.12.pdf) · [LaTeX 源稿](reports/v0.12/MuMaxPlus-MetaX-v0.12.tex) · [采样与复算](test/metax/results/v0.12/) · [回归记录](test/metax/results/v0.12/checks.csv)
+
 [V0.11 冻结版](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.11-frozen)保留在 `dde0a18`。在同一源码树显式指定 V12，验证脚本会分别构建并测试 V11 和 V12。沿用下方 Linux 环境要求。C550 双精度与单精度对照命令如下。
 
 ```bash
@@ -24,6 +26,27 @@ done
 - 默认 `MUMAXPLUS_FFT_TENSOR=auto`。当源和目标网格相同、无周期副本且使用默认核参数时，V12 把零位移移到数组首端，清零卷积用不到的填充区，用两次三分量批量 FFT 建立实数张量。磁化和场仍保留复数频谱。其他情形沿用复数张量。
 - 可设置 `MUMAXPLUS_FFT_TENSOR=complex` 对照原复数频域矩阵乘法。策略在首次建计划时读取。V12 独立的实空间远场对称性优化仍然生效。若要测量完整旧版，请构建 V11。
 - 单精度和双精度分别构建，双精度路径不降精度。新增 1024×512×1 和 128×64×8 退磁场及 512×256×1 独立 StrayField 构造与首次求场计时。CUDA 上设置 `MUMAXPLUS_BACKEND=CUDA`，设备名按实际情况设置，或取消设备名限制。
+
+### 复算和 CUDA 分项验证
+
+在仓库根目录执行 `python -B test/metax/results/v0.12/audit.py`，仅使用 Python 标准库。脚本复算配对中位数、能量差和独立的矩阵核耗时，核对归档 CSV。原始磁化与场数组在设备测试时校验，归档保留最大差值。
+
+分项工具基于 RTX 5070 Ti、CUDA 12.8 和 Linux。以下命令约定 `$ROOT/src` 是仓库目录，`$ROOT/out` 是已完成 CUDA 双版本、双精度构建的 `MUMAXPLUS_BUILD_ROOT`。矩阵计时另需 CUPTI 12.8，可设置 `CUDA_HOME` 和 `CUPTI_ROOT`。每次运行使用新的结果目录。
+
+```bash
+ROOT="$(cd .. && pwd)"  # 从 $ROOT/src 运行
+tools="$ROOT/src/test/metax/results/v0.12"
+out="$(mktemp -d "$ROOT/measure-XXXXXXXX")"
+unset MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+export MUMAXPLUS_FFT_PADDING=smooth MUMAXPLUS_EXPECT_DEVICE='5070 Ti'
+python -B "$tools/check_spatial.py" "$ROOT" "$out/cuda-spatial.csv"
+python -B "$tools/first_after_kernel.py" "$ROOT" "$out/cuda-first.csv"
+python -B "$tools/trajectory.py" "$ROOT" "$out/cuda-trajectory.csv"
+bash "$tools/profile/build_activity.sh"
+python -B "$tools/profile/profile_matrix.py" "$ROOT" "$out/matrix-smooth.csv" --rounds 4 --samples 64
+```
+
+`profile_matrix.py` 中的计时来自 GPU 活动记录，仅覆盖频域矩阵乘法。用 `verify.sh` 测量场算子、整步和首次求场时，不启用该采集器。
 
 ## V0.11 退磁场与 mcFFT
 

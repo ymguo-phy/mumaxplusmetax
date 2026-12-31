@@ -12,7 +12,7 @@ def max_relative_error(result, wanted):
     return np.max(relerr)
 
 
-def simulate():
+def simulate(mask):
     """Creates a mumax⁺ world with the same settings as the
     PBC1.mx3 test in mumax³ without PBC.
     """
@@ -22,13 +22,10 @@ def simulate():
 
     # === mumax⁺ ===
     world = World(cellsize=(c, c, c))
-    r = shape.Rectangle(nx / 2 * c, ny / 2 * c)
-    r.translate((nx / 2) * c, (ny / 2) * c, 0)
-
+    # Repeating the floating-coordinate shape can put boundary cells on
+    # different sides of a rectangle in FP64. Tile the actual discrete mask.
     magnet = Ferromagnet(
-        world,
-        Grid((nx * 5, ny * 5, 1)),
-        geometry=r.repeat((0, 0, None), ((nx) * c, (ny) * c, None)),
+        world, Grid((nx * 5, ny * 5, 1)), geometry=np.tile(mask, (1, 5, 5))
     )
     magnet.msat = 1000e3
     magnet.aex = 10e-12
@@ -83,23 +80,14 @@ class TestPBC:
         nx = 128
         ny = int(nx / 2)
         world_PBC, magnet_PBC = simulate_PBC()
-        world, magnet = simulate()
-
-        PBC_demag, demag = magnet_PBC.demag_field.eval(), magnet.demag_field.eval()
-        err = max_relative_error(
-            result=np.array(PBC_demag)[
-                :,
-                :,
-                int(ny / 4) + 1 : int(3 * ny / 4) + 1,
-                int(nx / 4) + 1 : int(3 * nx / 4) + 1,
-            ],
-            wanted=np.array(demag)[
-                :,
-                :,
-                int(ny * 5 / 2 - ny / 4) + 1 : int(ny * 5 / 2 + ny / 4) + 1,
-                int(nx * 5 / 2 - nx / 4) + 1 : int(nx * 5 / 2 + nx / 4) + 1,
-            ],
-        )
+        mask = magnet_PBC.geometry
+        world, magnet = simulate(mask)
+        result = magnet_PBC.demag_field.eval()
+        wanted = magnet.demag_field.eval()[:, :, 2*ny:3*ny, 2*nx:3*nx]
+        assert mask.sum() == (nx // 2) * (ny // 2)
+        np.testing.assert_array_equal(magnet.geometry[:, 2*ny:3*ny, 2*nx:3*nx], mask)
+        assert (result[:, ~mask] == 0).all() and (wanted[:, ~mask] == 0).all()
+        err = max_relative_error(result[:, mask], wanted[:, mask])
         assert err < RTOL
 
     def test_PBC_run_center(self):
