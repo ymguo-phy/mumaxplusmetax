@@ -68,19 +68,26 @@ def reject(mx):
 
 FILM_BATCH = 32
 BASELINES = {"V06": "V05", "V07": "V05", "V08": "V05", "V09": "V05", "V10": "V09", "V11": "V10",
-             "V12": "V11", "V13": "V12"}
+             "V12": "V11", "V13": "V12", "V14": "V13"}
 # Extra operator-only cases. Do not add these to the step trajectories.
 DEMAG_GRIDS = {"large_demag_field": (1024, 512, 1),
                "volume_demag_field": (128, 64, 8)}
+VOLUME_GRIDS = {"volume_demag_field": DEMAG_GRIDS["volume_demag_field"],
+                "volume_alt_demag_field": (96, 48, 12)}
+ALL_GRIDS = {**DEMAG_GRIDS, **VOLUME_GRIDS}
+
+
+def extra_grids(candidate):
+    return ALL_GRIDS if candidate == "V14" else DEMAG_GRIDS
 
 
 def film_operators(candidate):
     """Map each measured label to the physical case and field property."""
     operators = {}
-    if candidate in ("V10", "V11", "V12", "V13"):
+    if candidate in ("V10", "V11", "V12", "V13", "V14"):
         operators["exchange_field"] = ("film_local", "exchange_field")
         operators["effective_field"] = ("film_local", "effective_field")
-    if candidate in ("V11", "V12", "V13"):
+    if candidate in ("V11", "V12", "V13", "V14"):
         # Isolate FFT evaluation and also exercise the fused accumulation
         # used by the solver, which a stand-alone demag_field cannot cover.
         operators["demag_field"] = ("film", "demag_field")
@@ -110,16 +117,18 @@ def time_film_operator(mx, field, data, target, repeats, label, first_use=None):
         samples.append((time.perf_counter_ns() - start) / (1e6 * FILM_BATCH))
     data["ms"][label] = samples
     result = field.eval()
-    if label in ("demag_field", "odd_demag_field") or label in DEMAG_GRIDS:
+    if label in ("demag_field", "odd_demag_field") or label in ALL_GRIDS:
         if not np.any(result):
             raise ValueError(f"Unexpected zero demagnetizing field in {label}")
         # Snapshot the actual padded convolution grid outside the timed region.
         data["kernel_shape_zyx"][label] = field.kernel.shape[-3:]
-    np.save(target + "." + label + ".npy", result, allow_pickle=False)
+    if target is not None:
+        np.save(target + "." + label + ".npy", result, allow_pickle=False)
+    return result
 
 
-def time_extra_demag(mx, data, target, repeats, label):
-    nx, ny, nz = DEMAG_GRIDS[label]
+def time_extra_demag(mx, data, target, repeats, label, first_use=None):
+    nx, ny, nz = ALL_GRIDS[label]
     world = mx.World((3e-9,) * 3)
     magnet = mx.Ferromagnet(world, mx.Grid((nx, ny, nz)))
     magnet.msat = 8e5
@@ -129,7 +138,7 @@ def time_extra_demag(mx, data, target, repeats, label):
     phase = 2 * np.pi * (x / nx + y / ny + z / nz)
     vec = np.stack((np.cos(phase) + 0.3, np.sin(phase), 0.2 + 0.1 * np.sin(2 * phase)))
     magnet.magnetization = vec / np.linalg.norm(vec, axis=0)
-    time_film_operator(mx, magnet.demag_field, data, target, repeats, label)
+    return time_film_operator(mx, magnet.demag_field, data, target, repeats, label, first_use)
 
 
 def time_setup(mx, host, data, target, repeats):
@@ -164,7 +173,7 @@ def time_setup(mx, host, data, target, repeats):
 
 
 def fft_padding(args):
-    default = "smooth" if args.candidate in ("V11", "V12", "V13") and args.backend == "METAX" else "compact"
+    default = "smooth" if args.candidate in ("V11", "V12", "V13", "V14") and args.backend == "METAX" else "compact"
     return os.getenv("MUMAXPLUS_FFT_PADDING", default)
 
 
@@ -278,6 +287,95 @@ def diagnose_films(mx, round_index):
     return result
 
 
+def diagnose_volumes(mx, round_index):
+    """Toggle just the 3-D kernel in one worker, after the primary timings."""
+    key = "MUMAXPLUS_FFT_VOLUME"
+    saved = os.getenv(key)
+    modes = ("off", "auto") if round_index % 2 == 0 else ("auto", "off")
+    tol = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
+    results = {}
+    try:
+        for label, shape in VOLUME_GRIDS.items():
+            results[label], fields = {}, {}
+            for mode in modes:
+                os.environ[key] = mode
+                timings = {"ms": {}, "kernel_shape_zyx": {}, "first_use_ms": {}}
+                mx._cpp.synchronize()
+                start = time.perf_counter_ns()
+                fields[mode] = time_extra_demag(mx, timings, None, DIAGNOSTIC_REPEATS,
+                                               label, first_use=(label, start))
+                grid = timings["kernel_shape_zyx"][label]
+                if grid != tuple(2*n for n in reversed(shape)):
+                    raise ValueError(f"Unexpected diagnostic grid in {label}/{mode}: {grid}")
+                results[label][mode] = dict(kernel_shape_zyx=grid,
+                                            first_use_ms=timings["first_use_ms"][label],
+                                            field_ms=timings["ms"][label])
+            ref = fields["off"]
+            for mode, field in fields.items():
+                if field.shape != (3, *reversed(shape)) or not np.isfinite(field).all():
+                    raise ValueError(f"Invalid diagnostic field in {label}/{mode}")
+                np.testing.assert_allclose(field, ref, rtol=tol, atol=tol, err_msg=f"{label}/{mode}")
+                error = np.abs(field - ref)
+                results[label][mode].update(max_abs_field_T=float(np.max(error)),
+                                            max_scaled_error=float(np.max(error / (1 + np.abs(ref)))))
+    finally:
+        if saved is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = saved
+    return results
+
+
+def cache_mode():
+    # Do not use or clean any cache location supplied by the user.
+    return "off" if os.getenv("MUMAXPLUS_FFT_CACHE") == "off" else "temporary"
+
+
+def worker_environment(variant, cache):
+    env = os.environ.copy()
+    if variant == "V14":
+        env["MUMAXPLUS_FFT_CACHE"] = "off" if cache_mode() == "off" else str(cache)
+    else:
+        env.pop("MUMAXPLUS_FFT_CACHE", None)
+        env.pop("MUMAXPLUS_FFT_VOLUME", None)
+        if env.get("MUMAXPLUS_FFT_TUNE") == "full":
+            env["MUMAXPLUS_FFT_TUNE"] = "auto"
+    return env
+
+
+def validate_v14_tuning(args, run):
+    entries = run["fft_tuning"]
+    if not entries:
+        validate_tuning(args.backend, run)  # Allowed only for an explicit override.
+        return
+    if (len(entries) != 1 or tuple(entries[0]["shape_xy"]) != (513, 257)
+            or run["fft_tune_env"] == "off" or any(os.getenv(k) is not None for k in FFT_OVERRIDES)):
+        raise ValueError(f"Unexpected V14 tuning records: {entries}")
+    entry = entries[0]
+    if args.precision == "DOUBLE" or run["fft_tune_env"] == "full":
+        policy = "full"
+    elif (args.backend == "METAX" and run["device"]["name"] == "MetaX C550"
+          and run["device"]["multiprocessors"] == 104 and run["device"]["warp_size"] == 64):
+        policy = "c550-fp32"
+    else:
+        policy = "fast"
+    if entry["policy"] != policy:
+        raise ValueError(f"Expected {policy} policy: {entry}")
+    if policy == "c550-fp32":
+        if (entry["source"] != "policy" or entry["cache_status"] != "skipped"
+                or entry["trials"] or entry["probe_ms"] != 0
+                or tuple(entry["selected_xy"]) != (1050, 540)
+                or tuple(run["kernel_shape_zyx"]["odd_demag_field"]) != (1, 540, 1050)):
+            raise ValueError(f"Expected the regular C550 FP32 grid without probing: {entry}")
+    else:
+        source = "disk" if args.round_index and run["fft_cache_env"] == "temporary" else "probe"
+        status = "off" if run["fft_cache_env"] == "off" else ("hit" if source == "disk" else "saved")
+        if (entry["source"] != source or entry["cache_status"] != status
+                or not 0 < entry["probe_ms"] < float("inf")):
+            raise ValueError(f"Expected V14 tuning source {source}: {entry}")
+        validate_tuning(args.backend, run)
+
+
 def worker(args):
     variant, target = args.worker
     bindings = (args.build / args.backend / variant / args.precision / "src/bindings").resolve()
@@ -300,15 +398,18 @@ def worker(args):
         raise RuntimeError(f"Expected {expected}, found {device['name']}")
     print(variant, args.precision, device, flush=True)
     data = {"device": device, "ms": {}, "energy_J": {}}
-    if args.candidate in ("V12", "V13"):
+    if args.candidate in ("V12", "V13", "V14"):
         data["fft_tensor_env"] = os.getenv("MUMAXPLUS_FFT_TENSOR")
-    if args.candidate in ("V11", "V12", "V13"):
+    if args.candidate in ("V11", "V12", "V13", "V14"):
         data["fft_padding_env"] = os.getenv("MUMAXPLUS_FFT_PADDING")
         data["kernel_shape_zyx"] = {}
-    if args.candidate == "V13":
+    if args.candidate in ("V13", "V14"):
         data.update(fft_tune_env=os.getenv("MUMAXPLUS_FFT_TUNE"),
                     fft_rank_env=os.getenv("MUMAXPLUS_FFT_RANK"),
                     fuse_llg_env=os.getenv("MUMAXPLUS_FUSE_LLG"), first_use_ms={})
+    if args.candidate == "V14":
+        data.update(fft_cache_env=cache_mode() if variant == "V14" else None,
+                    fft_volume_env=os.getenv("MUMAXPLUS_FFT_VOLUME"))
     data["accepted_s"], state = reject(mx)
     sync = mx._cpp.synchronize
     with open(target + ".npy", "wb") as stream:
@@ -317,7 +418,7 @@ def worker(args):
             # Include initialization because solver configuration may already
             # request the RHS, constructing and tuning the lazy demag kernel.
             first_use = None
-            if args.candidate == "V13" and case in DIAGNOSTIC_FILMS:
+            if args.candidate in ("V13", "V14") and case in DIAGNOSTIC_FILMS:
                 sync()
                 first_use = case, time.perf_counter_ns()
             world, host, subs = initial(mx, case)
@@ -325,7 +426,7 @@ def worker(args):
                 if case == test_case:
                     time_film_operator(mx, getattr(host, prop), data, target, args.repeats, label,
                                        first_use if prop == "demag_field" else None)
-            if args.candidate in ("V12", "V13") and case == "film":
+            if args.candidate in ("V12", "V13", "V14") and case == "film":
                 time_setup(mx, host, data, target, args.repeats)
             solver = world.timesolver
             solver.steps(2, initial_timestep=1e-14)
@@ -346,14 +447,19 @@ def worker(args):
                 energies.append(float(host.total_energy()))
             data["ms"][case] = samples
             data["energy_J"][case] = energies
-    if args.candidate in ("V12", "V13"):
-        for label in DEMAG_GRIDS:
+    if args.candidate in ("V12", "V13", "V14"):
+        for label in extra_grids(args.candidate):
             time_extra_demag(mx, data, target, args.repeats, label)
-    if variant == "V13":
+    if variant in ("V13", "V14"):
         # Snapshot the normal benchmark before any ablations touch the cache.
         data["fft_tuning"] = mx._cpp.fft_tuning_info()
-        validate_tuning(args.backend, data)
-        data["diagnostics"] = diagnose_films(mx, args.round_index)
+        if variant == "V14":
+            validate_v14_tuning(args, data)
+            data["volume_diagnostics"] = diagnose_volumes(mx, args.round_index)
+        else:
+            validate_tuning(args.backend, data)
+            if args.candidate == "V13":
+                data["diagnostics"] = diagnose_films(mx, args.round_index)
     Path(target + ".json").write_text(json.dumps(data, allow_nan=False))
 
 
@@ -361,23 +467,27 @@ def compare(args):
     variants = (BASELINES[args.candidate], args.candidate)
     field_errors = {name: 0.0 for name in film_operators(args.candidate)}
     setup_cases = ()
-    if args.candidate in ("V12", "V13"):
-        field_errors.update(dict.fromkeys(DEMAG_GRIDS, 0.0))
+    if args.candidate in ("V12", "V13", "V14"):
+        field_errors.update(dict.fromkeys(extra_grids(args.candidate), 0.0))
         setup_cases = ("setup_first_field",)
     tol = 2e-5 if args.precision == "SINGLE" else 1e-11
     runs, device = [], None
     maximum = {case: 0.0 for case in ("rejection", *CASES)}
     energy_error = {case: 0.0 for case in CASES}
     with tempfile.TemporaryDirectory() as tmp:
+        cache = Path(tmp).resolve() / "fft-cache"
+        if args.candidate == "V14" and cache_mode() == "temporary":
+            cache.mkdir(mode=0o700)
         for i in range(args.rounds):
             pair = {}
             for variant in variants[::1 if i % 2 == 0 else -1]:
                 prefix = str(Path(tmp) / variant)
+                env = worker_environment(variant, cache) if args.candidate == "V14" else None
                 subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
                                 "--backend", args.backend, "--precision", args.precision,
                                 "--build", str(args.build.resolve()), "--repeats", str(args.repeats),
                                 "--candidate", args.candidate, "--round-index", str(i),
-                                "--worker", variant, prefix], check=True)
+                                "--worker", variant, prefix], env=env, check=True)
                 run = json.loads(Path(prefix + ".json").read_text())
                 device = device or run["device"]
                 if device != run["device"]:
@@ -386,8 +496,12 @@ def compare(args):
             a, b = (pair[v] for v in variants)
             if args.candidate in ("V11", "V12") and a["kernel_shape_zyx"] != b["kernel_shape_zyx"]:
                 raise ValueError(f"Different FFT grids: {a['kernel_shape_zyx']} vs {b['kernel_shape_zyx']}")
-            if args.candidate == "V13":
+            if args.candidate in ("V13", "V14"):
                 compare_v13_grids(a, b)
+            if args.candidate == "V14" and b["fft_tuning"] and b["fft_tuning"][0]["source"] == "disk":
+                cold, hot = runs[0]["V14"]["fft_tuning"][0], b["fft_tuning"][0]
+                if any(cold[k] != hot[k] for k in ("policy", "selected_xy", "trials", "probe_ms")):
+                    raise ValueError("V14 cached choice differs from the initial search")
             np.testing.assert_allclose(a["accepted_s"], b["accepted_s"], atol=0, rtol=tol)
             for name in field_errors:
                 x, y = (np.load(Path(tmp) / f"{v}.{name}.npy", allow_pickle=False) for v in variants)
@@ -426,9 +540,14 @@ def compare(args):
     if field_errors:
         payload.update(max_abs_field_T=field_errors, operator_batch=FILM_BATCH)
     if setup_cases:
-        payload.update(setup_warmups=2, setup_batch=1, extra_grids_xyz=DEMAG_GRIDS)
+        payload.update(setup_warmups=2, setup_batch=1, extra_grids_xyz=extra_grids(args.candidate))
     if args.candidate == "V13":
         payload.update(diagnostic_warmups=2, diagnostic_repeats=DIAGNOSTIC_REPEATS,
+                       fft_tune=os.getenv("MUMAXPLUS_FFT_TUNE", "auto"),
+                       fuse_llg=os.getenv("MUMAXPLUS_FUSE_LLG", "1"))
+    if args.candidate == "V14":
+        payload.update(volume_diagnostic_warmups=8, volume_diagnostic_repeats=DIAGNOSTIC_REPEATS,
+                       fft_cache=cache_mode(), fft_volume=os.getenv("MUMAXPLUS_FFT_VOLUME", "auto"),
                        fft_tune=os.getenv("MUMAXPLUS_FFT_TUNE", "auto"),
                        fuse_llg=os.getenv("MUMAXPLUS_FUSE_LLG", "1"))
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -450,10 +569,10 @@ if __name__ == "__main__":
     parser.add_argument("--worker", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.rounds is None:
-        args.rounds = 6 if args.candidate == "V13" else 2
+        args.rounds = 6 if args.candidate in ("V13", "V14") else 2
     if args.repeats is None:
-        args.repeats = 11 if args.candidate == "V13" else 7
-    if args.candidate in ("V10", "V11", "V12", "V13"):
+        args.repeats = 11 if args.candidate in ("V13", "V14") else 7
+    if args.candidate in ("V10", "V11", "V12", "V13", "V14"):
         CASES["film_local"] = (1, 1024, 512, False)
     if args.rounds < 1 or args.repeats < 1:
         parser.error("rounds and repeats must be positive")

@@ -31,6 +31,9 @@
 #ifdef MUMAXPLUS_V12
 #include "strayfieldtensor.cuh"
 #endif
+#ifdef MUMAXPLUS_V14
+#include "strayfieldvolume.cuh"
+#endif
 
 #if FP_PRECISION == SINGLE
 const cufftType FFT = CUFFT_R2C;
@@ -99,10 +102,18 @@ __device__ inline int cropIndex(int i, int3 s, int3 p) {
                     ((y + (p.y - s.y)) + p.y * (z + (p.z - s.z)));
 }
 
+#ifdef MUMAXPLUS_V14
+template <bool Head>
+__device__ inline int cropIndex(int i, int3, VolumeIndex p) {
+  static_assert(Head, "The volume layout only supports leading-block crops");
+  return i + p.rowGap * p.row(i) + p.planeGap * p.layer(i);
+}
+#endif
+
 // Crop the destination block, optionally adding directly to Heff.
 // For accumulation, never write outside the geometry (same as k_addFields).
-template <bool Add, bool Head = false>
-__global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
+template <bool Add, bool Head, typename Shape>
+__global__ void k_crop_field(CuField out, const real* src, Shape p, int cells) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (!out.cellInGrid(i))
     return;
@@ -120,8 +131,8 @@ __global__ void k_crop_field(CuField out, const real* src, int3 p, int cells) {
 #ifdef MUMAXPLUS_V13
 // Each thread consumes its own partial field before replacing it with torque.
 // No full Heff store/reload or extra torque buffer is needed.
-template <bool Head>
-__global__ void k_crop_llg(CuField out, const real* src, int3 p, int cells,
+template <bool Head, typename Shape>
+__global__ void k_crop_llg(CuField out, const real* src, Shape p, int cells,
                            CuField m, CuParameter alpha, CuParameter gamma,
                            CuParameter frozenSpins) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -354,6 +365,13 @@ class DeferredFFT final : public StrayFieldExecutor {
       throw std::invalid_argument("The order should be between 3 and 12.");
 #ifdef MUMAXPLUS_V13
     tune_ = tuneEnabled(source->grid(), dest->grid(), order, eps, radius);
+#ifdef MUMAXPLUS_V14
+    if (tune_) {
+      const char* mode = std::getenv("MUMAXPLUS_FFT_TUNE");
+      full_ = mode && std::strcmp(mode, "full") == 0;
+      scope_ = fftcache::directory();
+    }
+#endif
 #endif
   }
 
@@ -386,7 +404,11 @@ class DeferredFFT final : public StrayFieldExecutor {
 #ifdef MUMAXPLUS_V13
     // Inspecting .kernel before first use pins its geometry without planning.
     if (!kernel_ && tune_ && magnet_->world()->pbcRepetitions() == int3{0, 0, 0})
+#ifdef MUMAXPLUS_V14
+      grid_ = tunedGrid(grid_, magnet_->grid().size(), full_, scope_);
+#else
       grid_ = tunedGrid(grid_, magnet_->grid().size());
+#endif
 #endif
     const auto& current = kernel();
     if (!plans_)
@@ -395,6 +417,10 @@ class DeferredFFT final : public StrayFieldExecutor {
     return *plans_;
   }
 #ifdef MUMAXPLUS_V13
+#ifdef MUMAXPLUS_V14
+  bool full_ = false;
+  std::string scope_;
+#endif
   bool tune_;
   mutable Grid grid_;
 #else
@@ -465,6 +491,9 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
   try {
 #ifdef MUMAXPLUS_V12
     if (useRealTensor(kernel_, magnet_->grid(), system_->grid())) {
+#ifdef MUMAXPLUS_V14
+      volume_ = size.z > 1 && useVolumePath();
+#endif
       planTensor(rank, dims, packed, cells, ncells);
       return;
     }
@@ -537,6 +566,16 @@ void StrayFieldFFTExecutor::planTensor(int rank, int* dims, int* packed,
   const complex* batch = spectrum_;
   cudaLaunch(cells, k_pack_lags<3>, storage.get(), k, shape, cells, 0);
   checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+#ifdef MUMAXPLUS_V14
+  if (volume_) {
+    auto* pairs = reinterpret_cast<VolumePair*>(tensor_);
+    cudaLaunch(ncells, k_store_volume<false>, pairs, batch, ncells, scale);
+    cudaLaunch(cells, k_pack_lags<3>, storage.get(), k, shape, cells, 3);
+    checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));
+    cudaLaunch(ncells, k_store_volume<true>, pairs, batch, ncells, scale);
+    return;
+  }
+#endif
   cudaLaunch(ncells, k_store_tensor<3>, tensor_, batch, ncells, scale);
   real* offDiagonal = tensor_ + size_t(3) * ncells;
   if (kfft.size() == 4) {
@@ -621,6 +660,12 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   if (const Ferromagnet* mag = magnet_->asFM()) {
     auto m = mag->magnetization()->field().cu();
     auto ms = mag->msat.cu();
+#ifdef MUMAXPLUS_V14
+    if (volume_)
+      cudaLaunch(cells, k_pad_volume, storage.get(), cells,
+                 volumeIndex(mag->grid().size(), kernel_.grid().size(), true), m, ms);
+    else
+#endif
 #ifdef MUMAXPLUS_V11
     if (fftSize.z == 1)
       cudaLaunch(cells, k_pad_film, storage.get(), kernel_.grid().size().x,
@@ -644,6 +689,12 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #ifdef MUMAXPLUS_V12
   if (tensor_) {
     const real* matrix = tensor_;
+#ifdef MUMAXPLUS_V14
+    if (volume_)
+      cudaLaunch(ncells, k_apply_volume, spectrum_,
+                 reinterpret_cast<const VolumePair*>(matrix), ncells);
+    else
+#endif
     if (kfft.size() == 4)
       cudaLaunch(ncells, k_apply_tensor<false>, spectrum_, matrix, ncells);
     else
@@ -680,28 +731,47 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
     auto alpha = llg->alpha.cu();
     auto gamma = llg->gamma.cu();
     auto frozenSpins = llg->frozenSpins.cu();
-    if (tensor_)
-      cudaLaunch(n, k_crop_llg<true>, out.cu(), result, shape, cells, m,
+#ifdef MUMAXPLUS_V14
+    if (volume_)
+      cudaLaunch(n, k_crop_llg<true, VolumeIndex>, out.cu(), result,
+                 volumeIndex(out.grid().size(), shape, false), cells, m,
                  alpha, gamma, frozenSpins);
     else
-      cudaLaunch(n, k_crop_llg<false>, out.cu(), result, shape, cells, m,
+#endif
+    if (tensor_)
+      cudaLaunch(n, k_crop_llg<true, int3>, out.cu(), result, shape, cells, m,
+                 alpha, gamma, frozenSpins);
+    else
+      cudaLaunch(n, k_crop_llg<false, int3>, out.cu(), result, shape, cells, m,
                  alpha, gamma, frozenSpins);
     return;
   }
 #endif
 #ifdef MUMAXPLUS_V12
   if (tensor_) {
+#ifdef MUMAXPLUS_V14
+    if (volume_) {
+      const auto index = volumeIndex(out.grid().size(), shape, false);
+      if (add)
+        cudaLaunch(n, k_crop_field<true, true, VolumeIndex>, out.cu(),
+                   result, index, cells);
+      else
+        cudaLaunch(n, k_crop_field<false, true, VolumeIndex>, out.cu(),
+                   result, index, cells);
+      return;
+    }
+#endif
     if (add)
-      cudaLaunch(n, k_crop_field<true, true>, out.cu(), result, shape, cells);
+      cudaLaunch(n, k_crop_field<true, true, int3>, out.cu(), result, shape, cells);
     else
-      cudaLaunch(n, k_crop_field<false, true>, out.cu(), result, shape, cells);
+      cudaLaunch(n, k_crop_field<false, true, int3>, out.cu(), result, shape, cells);
     return;
   }
 #endif
   if (add)
-    cudaLaunch(n, k_crop_field<true>, out.cu(), result, shape, cells);
+    cudaLaunch(n, k_crop_field<true, false, int3>, out.cu(), result, shape, cells);
   else
-    cudaLaunch(n, k_crop_field<false>, out.cu(), result, shape, cells);
+    cudaLaunch(n, k_crop_field<false, false, int3>, out.cu(), result, shape, cells);
 #else
   Field h(system_, 3);
   cudaLaunch(h.grid().ncells(), k_unpad, h.cu(), padded);

@@ -7,7 +7,7 @@ import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V12", "V13"), reason="V12 spectral path")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V12", "V13", "V14"), reason="V12 spectral path")
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 
 

@@ -1,0 +1,173 @@
+#include "fftcache.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+
+namespace fftcache {
+namespace fs = std::filesystem;
+#ifdef MUMAXPLUS_METAX
+const char* sdkId() { return MUMAXPLUS_FFT_SDK_ID; }
+#endif
+namespace {
+constexpr std::size_t maxBytes = 8192;
+
+// This is a checksum for truncated or accidentally edited text, not an
+// authentication mechanism. The full device/configuration key must match.
+std::string checksum(const std::string& text) {
+  std::uint64_t h = 14695981039346656037ULL;
+  for (unsigned char c : text)
+    h = (h ^ c) * 1099511628211ULL;
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::hex << h;
+  return out.str();
+}
+
+fs::path target(const FFTTuningInfo& row, const std::string& identity) {
+  return fs::u8path(row.cacheScope) / ("grid-" + checksum(identity) + ".fft");
+}
+
+std::string absoluteEnv(const char* name) {
+  const char* s = std::getenv(name);
+  if (!s || !*s)
+    return {};
+  const auto path = fs::u8path(s);
+  return path.is_absolute() ? path.u8string() : std::string{};
+}
+
+bool validTime(double ms) {
+  return std::isfinite(ms) && ms > 0 && ms < 3600000;
+}
+}  // namespace
+
+std::string directory() {
+  try {
+    // Explicit 'off' or any relative/empty path disables disk I/O.
+    if (std::getenv("MUMAXPLUS_FFT_CACHE"))
+      return absoluteEnv("MUMAXPLUS_FFT_CACHE");
+#ifdef _WIN32
+    auto base = absoluteEnv("LOCALAPPDATA");
+#else
+    auto base = absoluteEnv("XDG_CACHE_HOME");
+    if (base.empty()) {
+      base = absoluteEnv("HOME");
+      if (!base.empty())
+        base += "/.cache";
+    }
+#endif
+    return base.empty() ? base : base + "/mumaxplus/fft-v14";
+  } catch (const std::exception&) {
+    return {};
+  }
+}
+
+void select(FFTTuningInfo& row) {
+  const auto& best = *std::min_element(
+      row.trials.begin(), row.trials.end(),
+      [](const FFTTrial& a, const FFTTrial& b) { return a.ms < b.ms; });
+  const auto& first = row.trials.front();
+  const double threshold = row.policy == "fast" ? 0.95 : 0.97;
+  if (first.x != row.x || first.y != row.y || best.ms < threshold * first.ms) {
+    row.x = best.x;
+    row.y = best.y;
+  }
+}
+
+bool load(FFTTuningInfo& row, const std::string& identity, const Grids& grids) {
+  if (row.cacheScope.empty() || identity.empty())
+    return false;
+  try {
+    auto path = target(row, identity);
+    if (!fs::is_regular_file(fs::symlink_status(path)) || fs::file_size(path) > maxBytes)
+      return false;
+    std::ifstream f(path, std::ios::binary);
+    char buf[maxBytes + 1];
+    f.read(buf, sizeof(buf));
+    if (!f.eof() || f.bad() || f.gcount() <= 0 || f.gcount() > std::streamsize(maxBytes))
+      return false;
+    const std::string file(buf, static_cast<std::size_t>(f.gcount()));
+    const auto nl = file.find('\n');
+    if (nl == std::string::npos || checksum(file.substr(nl+1)) != file.substr(0, nl))
+      return false;
+    std::istringstream in(file.substr(nl+1));
+    in.imbue(std::locale::classic());
+    std::string key;
+    double probeMs;
+    if (!std::getline(in, key) || key != identity || !(in >> probeMs) || !validTime(probeMs))
+      return false;
+    std::vector<FFTTrial> trials;
+    for (auto grid : grids) {
+      FFTTrial t{};
+      if (!(in >> t.x >> t.y >> t.ms) || grid != std::make_pair(t.x, t.y) || !validTime(t.ms))
+        return false;
+      trials.push_back(t);
+    }
+    in >> std::ws;
+    if (!in.eof() || trials.empty())
+      return false;
+    row.trials = std::move(trials);
+    row.probeMs = probeMs;
+    select(row);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool save(const FFTTuningInfo& row, const std::string& identity) {
+  if (row.cacheScope.empty() || identity.empty())
+    return false;
+  try {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << identity << '\n' << std::setprecision(std::numeric_limits<double>::max_digits10)
+        << row.probeMs << '\n';
+    for (const auto& t : row.trials)
+      out << t.x << ' ' << t.y << ' ' << t.ms << '\n';
+    const std::string content = checksum(out.str()) + "\n" + out.str();
+    if (content.size() > maxBytes)
+      return false;
+    const auto path = target(row, identity);
+    fs::create_directories(path.parent_path());
+    if (fs::is_symlink(fs::symlink_status(path)))
+      return false;
+
+    // Exclusive temporary file in the same directory. Concurrent cold
+    // workers may both measure, but readers only observe complete records.
+    static std::atomic<unsigned long long> sequence{0};
+    auto tmp = path;
+    tmp += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
+           + "-" + std::to_string(++sequence) + ".tmp";
+#ifdef _WIN32
+    auto* f = _wfopen(tmp.c_str(), L"wbx");
+#else
+    auto* f = std::fopen(tmp.c_str(), "wbx");
+#endif
+    if (!f)
+      return false;
+    const auto bytes = std::fwrite(content.data(), 1, content.size(), f);
+    const bool complete = std::fclose(f) == 0 && bytes == content.size();
+    std::error_code error;
+    if (complete) {
+      fs::rename(tmp, path, error);
+      if (!error)
+        return true;
+    }
+    fs::remove(tmp, error);
+    return false;
+  } catch (const std::exception&) {
+    return false;  // Cache access is optional.
+  }
+}
+}  // namespace fftcache

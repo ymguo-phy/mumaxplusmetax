@@ -44,6 +44,13 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
       record["device"] = entry.device;
       record["elapsed_ms"] = entry.elapsedMs;
       record["hits"] = entry.hits;
+#ifdef MUMAXPLUS_V14
+      record["source"] = py::str(entry.source);
+      record["policy"] = py::str(entry.policy);
+      record["cache_status"] = py::str(entry.cacheStatus);
+      record["probe_ms"] = entry.probeMs;
+      record["memory_bypasses"] = entry.memoryBypasses;
+#endif
       py::list trials;
       for (const auto& t : entry.trials) {
         py::dict trial;

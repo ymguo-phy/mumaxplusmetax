@@ -5,7 +5,7 @@ import pytest
 import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V13", reason="V13 tuning")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V13", "V14"), reason="V13 tuning")
 SIZE = (513, 257, 1)
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 BASE = (1050, 540) if mx.GPU_BACKEND == "METAX" else (1026, 514)
@@ -15,6 +15,10 @@ BASE = (1050, 540) if mx.GPU_BACKEND == "METAX" else (1026, 514)
 def reset_options(monkeypatch):
     for key in ("PADDING", "RANK", "TENSOR", "TUNE"):
         monkeypatch.delenv("MUMAXPLUS_FFT_" + key, raising=False)
+    if mx.GPU_VARIANT == "V14":
+        # Reproduce V13's in-process, full-budget probe and 3% threshold.
+        monkeypatch.setenv("MUMAXPLUS_FFT_TUNE", "full")
+        monkeypatch.setenv("MUMAXPLUS_FFT_CACHE", "off")
 
 
 def film(size=SIZE):
@@ -29,7 +33,9 @@ def film(size=SIZE):
 def record():
     matches = [e for e in mx._cpp.fft_tuning_info()
                if tuple(e["shape_xy"]) == SIZE[:2]
-               and e["device"] == mx._cpp.runtime_device()["ordinal"]]
+               and e["device"] == mx._cpp.runtime_device()["ordinal"]
+               and (mx.GPU_VARIANT == "V13" or
+                    (e["policy"] == "full" and e["cache_status"] == "off"))]
     assert len(matches) == 1
     return matches[0]
 

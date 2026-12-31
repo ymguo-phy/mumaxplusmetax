@@ -13,7 +13,8 @@ case "$candidate" in
   V11) baseline=V10 ;;
   V12) baseline=V11 ;;
   V13) baseline=V12; rounds=6; repeats=11 ;;
-  *) echo "Expected V06 through V13" >&2; exit 2 ;;
+  V14) baseline=V13; rounds=6; repeats=11 ;;
+  *) echo "Expected V06 through V14" >&2; exit 2 ;;
 esac
 read -r -a precisions <<< "${MUMAXPLUS_VERIFY_PRECISIONS-SINGLE DOUBLE}"
 if (( ${#precisions[@]} == 0 )); then
@@ -60,6 +61,9 @@ for precision in "${precisions[@]}"; do
     echo "METAX V10: compile/import and paired benchmarks only. No V10 full regression."
     MUMAXPLUS_VARIANT="$baseline" MUMAXPLUS_FFT_PADDING="${MUMAXPLUS_FFT_PADDING-smooth}" \
       bash test/metax/check.sh compile
+  elif [[ "$candidate" == V14 && "${MUMAXPLUS_FFT_TUNE-}" == full ]]; then
+    # V13 automatic tuning uses the same budget and predates the full option.
+    MUMAXPLUS_VARIANT="$baseline" MUMAXPLUS_FFT_TUNE=auto bash test/metax/check.sh full
   else
     MUMAXPLUS_VARIANT="$baseline" bash test/metax/check.sh full
   fi
@@ -67,6 +71,10 @@ for precision in "${precisions[@]}"; do
   "$py" test/metax/compare_device.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
     --precision "$precision" --candidate "$candidate" --rounds "${MUMAXPLUS_ROUNDS:-$rounds}" \
     --repeats "${MUMAXPLUS_REPEATS:-$repeats}" --output "$result/$precision.json"
+  if [[ "$candidate" == V14 ]]; then
+    "$py" test/metax/compare_cache14.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
+      --precision "$precision" --output "$result/cache-$precision.json"
+  fi
 done
 if [[ "$backend" == METAX && "$candidate" == V11 ]]; then
   echo "Passed METAX V11 regression and V10 vs V11 comparisons for ${precisions[*]} (V10 regression omitted)"

@@ -1,5 +1,8 @@
 // Included once from strayfieldfft.cu, after the runtime tensor kernels.
 #include "ffttune.hpp"
+#ifdef MUMAXPLUS_V14
+#include "fftcache.hpp"
+#endif
 #include "world.hpp"
 
 #include <algorithm>
@@ -27,8 +30,13 @@ bool tuneEnabled(Grid src, Grid dst, int order, double eps, double radius) {
   const char* mode = std::getenv("MUMAXPLUS_FFT_TUNE");
   if (mode && std::strcmp(mode, "off") == 0)
     return false;
+#ifdef MUMAXPLUS_V14
+  if (mode && std::strcmp(mode, "auto") && std::strcmp(mode, "full"))
+    throw std::invalid_argument("MUMAXPLUS_FFT_TUNE must be auto, full or off");
+#else
   if (mode && std::strcmp(mode, "auto") != 0)
     throw std::invalid_argument("MUMAXPLUS_FFT_TUNE must be auto or off");
+#endif
   const int3 n = src.size();
   return !std::getenv("MUMAXPLUS_FFT_PADDING") &&
          !std::getenv("MUMAXPLUS_FFT_RANK") &&
@@ -118,7 +126,7 @@ struct FFTProbe {
     if (storage) cudaFree(storage);
   }
 
-  double measure(int x, int y) {
+  double measure(int x, int y, bool fast = false) {
     int dims[] = {y, x}, packed[] = {y, x/2 + 1};
     const int n = x*y, m = packed[1]*y;
     const auto stream = getCudaStream();
@@ -162,22 +170,71 @@ struct FFTProbe {
     };
     run(2);
     std::array<double, 5> samples{};
-    for (auto& duration : samples) {
+    const int groups = fast ? 3 : 5;
+    const int repeats = fast ? 2 : 4;
+    for (int i = 0; i < groups; ++i) {
+      auto& duration = samples[i];
       const auto start = TuneClock::now();
-      run(4);
+      run(repeats);
       duration = std::chrono::duration<double, std::milli>(
-          TuneClock::now() - start).count() / 4;
+          TuneClock::now() - start).count() / repeats;
     }
     k_check_trial<<<blocks, BLOCKDIM, 0, stream>>>(data, n, invalid);
     checkProbe(cudaPeekAtLastError());
     checkProbe(cudaStreamSynchronize(stream));
     checkProbe(cudaMemcpy(&bad, invalid, sizeof(int), cudaMemcpyDeviceToHost));
-    std::sort(samples.begin(), samples.end());
-    return bad ? 0 : samples[2];
+    std::sort(samples.begin(), samples.begin() + groups);
+    return bad ? 0 : samples[groups / 2];
   }
 };
 
+#ifdef MUMAXPLUS_V14
+// Query only on first use of an eligible geometry. Never initialize a device
+// simply to import the module, inspect a kernel or construct an exchange case.
+std::string fftIdentity(int device, int nx, int ny, bool full, std::string& policy) {
+  int runtime = 0, driver = 0, fft = 0;
+#if FP_PRECISION == SINGLE
+  policy = full ? "full" : "fast";
+#else
+  policy = "full";
+#endif
+#ifdef MUMAXPLUS_METAX
+  mcDeviceProp_t props{};
+  checkProbe(mcGetDeviceProperties(&props, device));
+#if FP_PRECISION == SINGLE
+  // Only this FP32 geometry kept the same grid in all six C550 V13 runs.
+  if (!full && nx == 513 && ny == 257 &&
+      std::strcmp(props.name, "MetaX C550") == 0 &&
+      props.multiProcessorCount == 104 && props.warpSize == 64) {
+    policy = "c550-fp32";
+    return {};
+  }
+#endif
+  const std::string backend = std::string("metax|") + fftcache::sdkId();
+  if (mcRuntimeGetVersion(&runtime) != mcSuccess ||
+      mcDriverGetVersion(&driver) != mcSuccess ||
+      mcfftGetVersion(&fft) != CUFFT_SUCCESS)
+    return {};
+#else
+  cudaDeviceProp props{};
+  checkProbe(cudaGetDeviceProperties(&props, device));
+  const std::string backend = "cuda";
+  if (cudaRuntimeGetVersion(&runtime) != cudaSuccess ||
+      cudaDriverGetVersion(&driver) != cudaSuccess ||
+      cufftGetVersion(&fft) != CUFFT_SUCCESS)
+    return {};
+#endif
+  return "v14.1|r2-b3-real|" + backend + "|" + props.name + "|" +
+         std::to_string(props.multiProcessorCount) + "|" + std::to_string(props.warpSize) +
+         "|" + std::to_string(runtime) + "|" + std::to_string(driver) + "|" +
+         std::to_string(fft) + "|fp" + std::to_string(8*sizeof(real)) + "|" +
+         policy + "|" + std::to_string(nx) + "x" + std::to_string(ny);
+}
+
+Grid tunedGrid(Grid base, int3 shape, bool full, const std::string& scope) {
+#else
 Grid tunedGrid(Grid base, int3 shape) {
+#endif
   const int nx = shape.x, ny = shape.y;
   const int3 size = base.size();
 #ifdef MUMAXPLUS_METAX
@@ -185,7 +242,24 @@ Grid tunedGrid(Grid base, int3 shape) {
   if (!smoothEven(size.x) || !smoothEven(size.y))
     return base;
 #endif
-  auto grid = [&](const FFTTuningInfo& row) {
+  auto grid = [&](FFTTuningInfo& row) {
+#ifdef MUMAXPLUS_V14
+    // A cached choice can outlive the free-memory conditions of its probe.
+    // If the larger plan no longer fits the probe budget, use this object's
+    // original geometry without replacing the ranking for future objects.
+    if (size_t(row.x)*row.y > size_t(size.x)*size.y) {
+      size_t freeBytes = 0, totalBytes = 0;
+#ifdef MUMAXPLUS_METAX
+      checkProbe(mcMemGetInfo(&freeBytes, &totalBytes));
+#else
+      checkProbe(cudaMemGetInfo(&freeBytes, &totalBytes));
+#endif
+      if (size_t(row.x)*row.y*32*sizeof(real) > freeBytes) {
+        ++row.memoryBypasses;
+        return base;
+      }
+    }
+#endif
     return Grid({row.x, row.y, 1}, {nx - row.x, ny - row.y, 0});
   };
   std::lock_guard<std::mutex> lock(tuneMutex);
@@ -195,24 +269,91 @@ Grid tunedGrid(Grid base, int3 shape) {
 #else
   checkProbe(cudaGetDevice(&device));
 #endif
+#ifdef MUMAXPLUS_V14
+  std::string policy;
+  const auto start = TuneClock::now();
+  const auto identity = fftIdentity(device, nx, ny, full, policy);
+#endif
   for (auto& row : rankings)
-    if (row.device == device && row.nx == nx && row.ny == ny) {
+    if (row.device == device && row.nx == nx && row.ny == ny
+#ifdef MUMAXPLUS_V14
+        && row.policy == policy && row.cacheScope == scope
+#endif
+    ) {
       ++row.hits;
       return grid(row);
     }
 
+#ifndef MUMAXPLUS_V14
   const auto start = TuneClock::now();
+#endif
   FFTTuningInfo row{nx, ny, device, size.x, size.y, 0, 0, {}};
+#ifdef MUMAXPLUS_V14
+  row.policy = policy;
+  row.cacheScope = scope;
+  auto elapsed = [&]() {
+    return std::chrono::duration<double, std::milli>(TuneClock::now()-start).count();
+  };
+  auto remember = [&]() {
+    row.elapsedMs = elapsed();
+    if (rankings.size() == 64)
+      rankings.erase(rankings.begin());
+    rankings.push_back(row);
+    return grid(rankings.back());
+  };
+  if (policy == "c550-fp32") {
+    row.source = "policy";
+    row.cacheStatus = "skipped";
+    return remember();
+  }
+#endif
   const auto xs = axisCandidates(2*nx, true);
   const auto ys = axisCandidates(2*ny, false);
   if (xs.empty() || ys.empty())
     return base;
+#ifdef MUMAXPLUS_V14
+  fftcache::Grids grids{{size.x, size.y}};
+  for (int x : xs)
+    for (int y : ys)
+      if ((x != size.x || y != size.y) && 5*x*y <= 6*xs.front()*ys.front())
+        grids.emplace_back(x, y);
+  if (fftcache::load(row, identity, grids)) {
+    row.source = "disk";
+    row.cacheStatus = "hit";
+    return remember();
+  }
+  const auto probeStart = TuneClock::now();
+#endif
   size_t available = 0, total = 0;
 #ifdef MUMAXPLUS_METAX
   checkProbe(mcMemGetInfo(&available, &total));
 #else
   checkProbe(cudaMemGetInfo(&available, &total));
 #endif
+#ifdef MUMAXPLUS_V14
+  for (auto g : grids) {
+    const int x = g.first, y = g.second;
+    if (size_t(x)*y*32*sizeof(real) > available)
+      continue;
+    const double ms = FFTProbe{}.measure(x, y, policy == "fast");
+    if (ms > 0 && std::isfinite(ms))
+      row.trials.push_back({x, y, ms});
+  }
+  if (row.trials.empty())
+    return base;
+  fftcache::select(row);
+  row.probeMs = std::chrono::duration<double, std::milli>(
+      TuneClock::now()-probeStart).count();
+  if (scope.empty())
+    row.cacheStatus = "off";
+  else if (identity.empty())
+    row.cacheStatus = "version-unavailable";
+  else if (row.trials.size() < grids.size())
+    row.cacheStatus = "partial";
+  else
+    row.cacheStatus = fftcache::save(row, identity) ? "saved" : "unavailable";
+  return remember();
+#else
   auto probe = [&](int x, int y) {
     if (size_t(x)*y*32*sizeof(real) > available)
       return;
@@ -242,6 +383,7 @@ Grid tunedGrid(Grid base, int3 shape) {
     rankings.erase(rankings.begin());
   rankings.push_back(row);
   return grid(row);
+#endif
 }
 }  // namespace
 

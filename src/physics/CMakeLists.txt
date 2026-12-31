@@ -99,6 +99,19 @@ add_library(physics STATIC
     zeeman.hpp
 )
 
+list(FIND _variants "V14" _cache_level)
+if(_level GREATER_EQUAL _cache_level AND NOT _cache_level EQUAL -1)
+    target_sources(physics PRIVATE fftcache.cpp fftcache.hpp)
+    if(MUMAXPLUS_BACKEND STREQUAL "METAX")
+        # MACA version APIs can return the same numbers across SDK releases.
+        # Fingerprint the linked libraries once at configure time.
+        file(SHA256 "${MUMAX_MCFFT}" _fft_digest)
+        file(SHA256 "${MUMAX_MCRUNTIME}" _runtime_digest)
+        set_property(SOURCE fftcache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "MUMAXPLUS_FFT_SDK_ID=\"${_fft_digest}-${_runtime_digest}\"")
+    endif()
+endif()
+
 target_include_directories(physics PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
 target_include_directories(physics PUBLIC .)
 
