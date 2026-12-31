@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V15 full 3D integration, fused film torque and FFT profiling
+
+- Preserved [V14 at 70c2cd0](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.14-frozen). [Tested commit b7417d5](https://github.com/ymguo-phy/mumaxplusmetax/commit/b7417d52ba2f009aa66d4dced64a1085775ea9a4) adds 3D vector snapshots, Runge–Kutta kernels for one to five terms, uniform exchange fused with FFT cropping and torque, and opt-in timing of five convolution stages.
+- C550 full 3D steps took 17.55% and 20.21% less time in FP32, and 12.67% and 12.69% less in FP64. V15 won every paired round for both 128×64×8 and 96×48×12. Event recording adds overhead. The FP64 forward and inverse transforms accounted for 63.3% and 64.8% of the measured convolution intervals.
+- FP64 film step times on C550 fell by 2.74% and 3.36% overall. The result varied with run order and the separate 513×257 demagnetizing field took 2.40% longer. [Timings, order checks and numerical comparisons](test/metax/results/v0.15/) include regressions.
+- V15 passed 310 tests per precision on each of the C550 and RTX 5070 Ti. Use [fresh build directories](METAX.md). The [development report](reports/v0.15/MuMaxPlus-MetaX-v0.15.pdf) and [LaTeX source](reports/v0.15/MuMaxPlus-MetaX-v0.15.tex) use the original ElegantBook 4.3 class. Compile twice with XeLaTeX from `reports/v0.15/`.
+
 ## 2027-01-01 · V14 persistent FFT tuning and 3D demagnetization
 
 - Preserved [V13 at 4e22e67](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.13-frozen). [Tested commit 37ee1fb](https://github.com/ymguo-phy/mumaxplusmetax/commit/37ee1fb39dbc87b25b982bc2506459df71c88b73) adds a versioned disk cache, precision-dependent FFT search budgets, and new 3D padding, paired tensor reads and cropping.

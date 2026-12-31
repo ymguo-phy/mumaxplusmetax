@@ -6,6 +6,8 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
+V15 optimizes full 3D Runge–Kutta steps, combines uniform exchange with demagnetization and LLG torque, and records five GPU event intervals around each FFT convolution. Set `MUMAXPLUS_VARIANT=V15`. See the [build and profiling guide](METAX.md), [development report](reports/v0.15/MuMaxPlus-MetaX-v0.15.pdf), [film study](reports/v0.15/MuMaxPlus-MetaX-v0.15-film.pdf), [reproducible data](test/metax/results/v0.15/) and [frozen V14](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.14-frozen).
+
 V14 reuses FFT grid measurements across processes, varies the search budget by precision and accelerates 3D demagnetization. Build with `MUMAXPLUS_VARIANT=V14` for the [V13 and V14 comparison](METAX.md). See the [development report](reports/v0.14/MuMaxPlus-MetaX-v0.14.pdf), [C550 and CUDA data](test/metax/results/v0.14/) and [frozen V13](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.13-frozen).
 
 V13 measures FFT grids for irregular open films and fuses demagnetization cropping with LLG torque when the demagnetizing field is the last term. Select `MUMAXPLUS_VARIANT=V13` for the [paired V12 and V13 protocol](METAX.md). The [frozen V12 source](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.12-frozen) remains available.

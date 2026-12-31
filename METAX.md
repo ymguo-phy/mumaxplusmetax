@@ -2,6 +2,88 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.15 三维完整积分步、薄膜优化和 mcFFT 分阶段计时
+
+[开发报告（PDF）](reports/v0.15/MuMaxPlus-MetaX-v0.15.pdf) · [可编译 LaTeX 源稿](reports/v0.15/MuMaxPlus-MetaX-v0.15.tex) · [薄膜专题（PDF）](reports/v0.15/MuMaxPlus-MetaX-v0.15-film.pdf) · [专题源稿](reports/v0.15/MuMaxPlus-MetaX-v0.15-film.tex) · [三维完整步进](test/metax/results/v0.15/step-summary.csv) · [薄膜步进与场算子](test/metax/results/v0.15/film-summary.csv) · [逐步卷积计时](test/metax/results/v0.15/phase-summary.csv)
+
+[V0.14 冻结标签](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.14-frozen)保留 `70c2cd0`。使用[实测提交 `b7417d5`](https://github.com/ymguo-phy/mumaxplusmetax/commit/b7417d52ba2f009aa66d4dced64a1085775ea9a4) 的 V14 和 V15 开关分别构建。直接构建默认仍选 BASELINE。日常使用需在构建前指定 `MUMAXPLUS_VARIANT=V15` 和所需后端。执行器虚函数接口有变动，请使用独立的新构建目录，避免混用旧的 Python 绑定和新内核。
+
+两份报告共用原版 ElegantBook 4.3 模板。进入 `reports/v0.15/` 后，用 XeLaTeX 对所需的 `.tex` 文件连续编译两次。
+
+### 在 Linux 上复测
+
+配置好下文的依赖和 SDK 后，进入仓库根目录。以下命令自动建立新目录，分别测试 FP32 和 FP64。长线探针放在单独的进程中执行。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V15
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d)"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK MUMAXPLUS_FFT_TENSOR
+unset MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FFT_FILM MUMAXPLUS_VOLUME_EXCHANGE MUMAXPLUS_VOLUME_RK
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh || exit 1
+for variant in V14 V15; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+输出目录显示在 `Results` 行。每种精度分别产生三维主文件（如 `SINGLE.json`）和薄膜文件（如 `film-SINGLE.json`）。每组主计时交替运行两版，额外的进程内对照轮换三个开关组合。三维主文件包含独立的 256 步轨迹。仅测试一种精度可指定 `MUMAXPLUS_VERIFY_PRECISIONS=SINGLE` 或 `DOUBLE`。
+
+### 控制执行路径
+
+| 变量 | 默认值 | 使用方法 |
+|---|---|---|
+| `MUMAXPLUS_VOLUME_EXCHANGE` | `1` | 设为 `0` 关闭均匀三维交换场及其与裁剪、LLG 的融合 |
+| `MUMAXPLUS_VOLUME_RK` | `1` | 设为 `0` 关闭三维快照内核及按非零项数选择的 RK 更新内核 |
+| `MUMAXPLUS_FFT_FILM` | `auto` | `packed` 仅保留薄膜填充、配对谱乘和裁剪改动，`off` 保留 V14 薄膜 FFT 路径 |
+| `MUMAXPLUS_FUSE_LLG` | `1` | 设为 `0` 改回独立力矩计算 |
+| `MUMAXPLUS_FFT_VOLUME` | `auto` | 设为 `off` 关闭 V14 三维实谱专用路径，同时停用依赖此布局的末段交换融合 |
+
+切换 FFT 布局时请重建磁体。两版使用相同的网格候选与缓存规则。三维 RK 更新只对无掩膜的归一化向量采用专用路径。末段融合另需均匀静态铁磁体、开放边界、可用的实谱自场、无冻结自旋或其他未合并的有效场项。非均匀参数、显式复谱及其他不满足条件的情况可沿原顺序求场。
+
+### 采集 mcFFT 事件
+
+对已预热的单个铁磁体，以固定步长的 Dormand–Prince 求解器为例。调用开始与停止时须在同一线程。一次采样支持 1 到 1024 次卷积，默认 128 次。超过上限时停止函数会报错。不要在主性能计时区间内开启事件。
+
+```python
+import mumaxplus as mx
+mx._cpp.synchronize()
+mx._cpp.fft_profile_start(max_calls=16)
+try:
+    solver.steps(1, initial_timestep=1e-14)
+finally:
+    events = mx._cpp.fft_profile_stop()
+for e in events:
+    print(e["mode"], e["fft_xyz"], e["fused_exchange"])
+    print(e["pad_us"], e["forward_us"], e["tensor_us"],
+          e["inverse_us"], e["crop_us"])
+```
+
+记录时间单位为微秒。末段时间在 `field`、`add` 和 `llg` 三种调用下分别包含独立裁剪、累加或力矩。若 `fused_exchange` 为真，末段还包含交换场和偏场。事件在同一设备流记录，最后统一同步。五段时间不覆盖建计划、网格搜索和 RK 状态组装。
+
+### 离线复核和附加轨迹
+
+从发布分支或报告包的根目录执行以下命令。Python 3.10 以上即可，保留默认断言，不需要 GPU。
+
+```bash
+python -B test/metax/results/v0.15/check_release.py
+```
+
+脚本复核两组主计时、分项开关、[三维](test/metax/results/v0.15/stage-summary.csv)与[薄膜](test/metax/results/v0.15/film-stage-summary.csv)的设备计时、[每个积分阶段](test/metax/results/v0.15/phase-rhs.csv)、[回归项数](test/metax/results/v0.15/checks.csv)、[长线误差](test/metax/results/v0.15/long-line.csv)和[三维轨迹](test/metax/results/v0.15/trajectory.csv)，并按[先后顺序及逐轮剔除](test/metax/results/v0.15/sensitivity.csv)复算步进加速比。数组在运行时比较，只归档可供复查的时间、能量和误差记录。
+
+可选的 CUDA 薄膜 256 步检查使用平滑填充并关闭网格调优。将上方构建后端和设备筛选分别改为 `CUDA` 和 `5070 Ti`，完成两版两精度构建后，向新的 CSV 文件写入检查点。
+
+```bash
+python3 -I -B test/metax/results/v0.15/film_trajectory15.py \
+  "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/film-trajectory.csv"
+```
+
 ## V0.14 FFT 调优缓存、精度策略与三维退磁场
 
 [开发报告（PDF）](reports/v0.14/MuMaxPlus-MetaX-v0.14.pdf) · [LaTeX 源稿](reports/v0.14/MuMaxPlus-MetaX-v0.14.tex) · [逐轮数据](test/metax/results/v0.14/) · [跨进程缓存](test/metax/results/v0.14/cache/summary.csv) · [三维开关对照](test/metax/results/v0.14/diagnostics.csv)
