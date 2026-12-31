@@ -28,7 +28,7 @@ bash test/metax/verify.sh
 
 ### 比较方法
 
-`verify.sh` 在指定后端依次构建 V05 和候选版，按精度执行回归测试，再启动独立进程交替测试。每次在 `build/check/verify-<后端>-<随机串>/` 中新建日志和 JSON。通过 `MUMAXPLUS_VERIFY_PRECISIONS=SINGLE` 可只跑单精度。默认各跑两轮，每轮七次，可用 `MUMAXPLUS_ROUNDS` 和 `MUMAXPLUS_REPEATS` 调整。结果应以实际设备名称、测试退出码和对应精度的 JSON 为准。只有探针通过时仍需验证完整求解器。
+`verify.sh` 在指定后端依次构建 V05 和候选版，按精度执行回归测试，再启动独立进程交替测试。每次在 `build/check/verify-<后端>-<随机串>/` 中新建日志和 JSON。通过 `MUMAXPLUS_VERIFY_PRECISIONS=SINGLE` 可只跑单精度。指定 `MUMAXPLUS_EXPECT_DEVICE=C550` 后，若运行时设备名称不包含 C550，对照程序会停止。比较进程使用 Python 隔离模式，请在虚拟环境中安装依赖。默认各跑两轮，每轮七次，可用 `MUMAXPLUS_ROUNDS` 和 `MUMAXPLUS_REPEATS` 调整。结果应以实际设备名称、测试退出码和对应精度的 JSON 为准。只有探针通过时仍需验证完整求解器。
 
 五组确定性算例包含 128×64 均匀偏置场、512×256 和 513×257 薄膜、双子晶格和三子晶格。固定步每次前进 10 fs，计时前后同步，逐格回读及总能量求值在计时区间外。另用 Heun 检验拒步回滚。单精度磁化绝对误差、能量相对峰值误差、接受时间相对误差上限均为 2e-5，双精度为 1e-11。比例为 V05 中位耗时除以候选版中位耗时。比例低于 1 表示变慢，数值测试通过不代表性能改善。
 

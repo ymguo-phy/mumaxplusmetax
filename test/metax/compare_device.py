@@ -78,6 +78,9 @@ def worker(args):
     device = mx._cpp.runtime_device()
     if not device["name"] or device["multiprocessors"] <= 0:
         raise RuntimeError("Missing active device")
+    expected = os.getenv("MUMAXPLUS_EXPECT_DEVICE", "").strip()
+    if expected and expected.casefold() not in device["name"].casefold():
+        raise RuntimeError(f"Expected {expected}, found {device['name']}")
     print(variant, args.precision, device, flush=True)
     data = {"device": device, "ms": {}, "energy_J": {}}
     data["accepted_s"], state = reject(mx)
