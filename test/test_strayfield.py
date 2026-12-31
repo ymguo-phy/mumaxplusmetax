@@ -152,15 +152,19 @@ def multi_magnets(request):
     n_min, n_max = 2, 16
     offset = np.array((n_max, n_max, n_max))
 
+    # Exercise identical grids and initial spins across variants and processes.
+    # The default magnetization uses a clock seed even if NumPy is seeded.
+    rng = np.random.default_rng(2026)
     n_magnets = 4
     magnets = []
     for i in range(n_magnets):
         grid = Grid(
-            size=tuple(np.random.randint(n_min, n_max, (3))), origin=tuple(i * offset)
+            size=tuple(rng.integers(n_min, n_max, (3))), origin=tuple(i * offset)
         )
         magnet = Ferromagnet(world, grid)
         magnet.aex = 13e-12
         magnet.msat = 800e3
+        magnet.magnetization = rng.normal(size=(3, *grid.shape))
         magnets.append(magnet)
 
     if pbc is not None:

@@ -13,14 +13,32 @@
 #include "local_dmi.hpp"
 #include "magnetoelasticfield.hpp"
 #include "zeeman.hpp"
+#ifdef MUMAXPLUS_V10
+#include "mumaxworld.hpp"
+#endif
 
 Field evalEffectiveField(const Ferromagnet* magnet) {
-  // there will probably be exchange, otherwise safely initialized as 0
+#ifdef MUMAXPLUS_V10
+  // Fuse only consecutive terms. Never include the world bias in exchange
+  // observables or move it ahead of a nonzero anisotropy contribution.
+  const bool fuseBias = !worldBiasFieldAssuredZero(magnet) &&
+                        canUseUniformFilmExchange(magnet) &&
+                        anisotropyAssuredZero(magnet) &&
+                        magnetBiasFieldAssuredZero(magnet) &&
+                        strayFieldsAssuredZero(magnet);
+  Field h = fuseBias
+                ? evalUniformFilmExchange(magnet, magnet->mumaxWorld()->biasMagneticField)
+                : evalExchangeField(magnet);
+#else
   Field h = evalExchangeField(magnet);
+#endif
   if (!anisotropyAssuredZero(magnet)) {
     h += evalAnisotropyField(magnet);
   }
-#ifdef MUMAXPLUS_V06
+#ifdef MUMAXPLUS_V10
+  if (!fuseBias)
+    addExternalFieldTo(h, magnet);
+#elif defined(MUMAXPLUS_V06)
   addExternalFieldTo(h, magnet);
 #else
   if (!externalFieldAssuredZero(magnet)) {

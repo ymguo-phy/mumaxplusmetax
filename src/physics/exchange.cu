@@ -235,7 +235,60 @@ Field evalEffectiveSublattice(const Ferromagnet* magnet) {
   return netSub;
 }
 
+#ifdef MUMAXPLUS_V10
+bool canUseUniformFilmExchange(const Ferromagnet* magnet) {
+  // A spatially uniform time term is still dynamic. Never bypass its callback.
+  return !magnet->isSublattice() && magnet->system()->grid().size().z == 1 &&
+         magnet->system()->geometry().size() == 0 &&
+         magnet->world()->mastergrid().size() == int3{0, 0, 0} &&
+         !magnet->aex.isDynamic() && magnet->aex.isUniform() &&
+         magnet->aex.getUniformValue() != 0 &&
+         !magnet->msat.isDynamic() && magnet->msat.isUniform() &&
+         magnet->msat.getUniformValue() != 0 &&
+         magnet->interExch.assuredZero() && magnet->scaleExch.isUniform() &&
+         magnet->scaleExch.getUniformValue() == 1 && magnet->dmiTensor.assuredZero();
+}
+
+// Without DMI the ghost spin equals the center spin, so missing neighbors
+// contribute zero. Keep the general kernel's order and divide only at the end.
+static __global__ void k_uniformFilmExchange(CuField h, const CuField m,
+                                             int nx, int n, real wx, real wy,
+                                             real msat, real3 bias) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  const int x = i % nx;
+  const real3 center = m.vectorAt(i);
+  real3 sum{0, 0, 0};
+  if (x > 0)
+    sum += wx * (m.vectorAt(i - 1) - center);
+  if (x + 1 < nx)
+    sum += wx * (m.vectorAt(i + 1) - center);
+  if (i >= nx)
+    sum += wy * (m.vectorAt(i - nx) - center);
+  if (i < n - nx)
+    sum += wy * (m.vectorAt(i + nx) - center);
+  h.setVectorInCell(i, sum / msat + bias);
+}
+
+Field evalUniformFilmExchange(const Ferromagnet* magnet, real3 bias) {
+  Field h(magnet->system(), 3);
+  const int n = h.grid().ncells();
+  const real3 c = magnet->cellsize();
+  const real twiceA = 2 * magnet->aex.getUniformValue();
+  const real wx = twiceA * (1 / (c.x * c.x));
+  const real wy = twiceA * (1 / (c.y * c.y));
+  cudaLaunch(n, k_uniformFilmExchange, h.cu(), magnet->magnetization()->field().cu(),
+             h.grid().size().x, n, wx, wy, magnet->msat.getUniformValue(), bias);
+  return h;
+}
+#endif
+
 Field evalExchangeField(const Ferromagnet* magnet) {
+#ifdef MUMAXPLUS_V10
+  if (canUseUniformFilmExchange(magnet))
+    return evalUniformFilmExchange(magnet, real3{0, 0, 0});
+#endif
   Field hField(magnet->system(), 3);
 
   if (exchangeAssuredZero(magnet)) {

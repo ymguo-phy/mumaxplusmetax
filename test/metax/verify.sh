@@ -3,9 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 backend=${MUMAXPLUS_BACKEND:-METAX}
-candidate=${MUMAXPLUS_VARIANT:-V09}
+candidate=${MUMAXPLUS_VARIANT:-V10}
 case "$backend" in METAX|CUDA) ;; *) echo "Expected METAX or CUDA" >&2; exit 2 ;; esac
-case "$candidate" in V06|V07|V08|V09) ;; *) echo "Expected V06 through V09" >&2; exit 2 ;; esac
+case "$candidate" in
+  V06|V07|V08|V09) baseline=V05 ;;
+  V10) baseline=V09 ;;
+  *) echo "Expected V06 through V10" >&2; exit 2 ;;
+esac
 read -r -a precisions <<< "${MUMAXPLUS_VERIFY_PRECISIONS-SINGLE DOUBLE}"
 if (( ${#precisions[@]} == 0 )); then
   echo "At least one precision is required" >&2
@@ -45,12 +49,12 @@ if [[ ! -f src/bindings/pybind11/CMakeLists.txt ]]; then
 fi
 for precision in "${precisions[@]}"; do
   export MUMAXPLUS_FP_PRECISION="$precision"
-  for mode in V05 "$candidate"; do
+  for mode in "$baseline" "$candidate"; do
     MUMAXPLUS_VARIANT="$mode" bash test/metax/check.sh full
   done
   "$py" test/metax/compare_device.py --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
     --precision "$precision" --candidate "$candidate" --rounds "${MUMAXPLUS_ROUNDS:-2}" \
     --repeats "${MUMAXPLUS_REPEATS:-7}" --output "$result/$precision.json"
 done
-echo "Verified $backend V05 vs $candidate for ${precisions[*]}"
+echo "Verified $backend $baseline vs $candidate for ${precisions[*]}"
 echo "Results: $result"

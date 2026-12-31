@@ -43,8 +43,15 @@ class DynamicParameter {
   void addTimeDependentTerm(const std::function<T(real)>& term, const Field& mask) {
     time_dep_terms.emplace_back(std::function<T(real)>(term), Field(mask));
   }
-  /** Remove all time-dependet terms and their masks. */
-  void removeAllTimeDependentTerms() { time_dep_terms.clear(); }
+  /** Remove all time-dependent terms and their masks. */
+  void removeAllTimeDependentTerms() {
+    time_dep_terms.clear();
+#ifdef MUMAXPLUS_V10
+    // Device parameters also consult the last evaluated field. After a switch
+    // back to static parameters it must agree with the host's uniform value.
+    dynamicField_.reset();
+#endif
+  }
   /** Return true if parameter has non-zero time dependent terms. */
   bool isDynamic() const noexcept { return !time_dep_terms.empty(); }
   /** Return true if dynamic parameter values are independent of the cell

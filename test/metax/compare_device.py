@@ -1,4 +1,4 @@
-"""Synchronized same-device comparisons in fresh V05 and candidate processes."""
+"""Synchronized same-device comparisons in fresh baseline and candidate processes."""
 import argparse
 import json
 import os
@@ -65,6 +65,31 @@ def reject(mx):
     return solver.time, mag.magnetization.eval()
 
 
+FILM_BATCH = 32
+OPERATORS = ("exchange_field", "effective_field")
+
+
+def time_film_operators(mx, magnet, data, target, repeats):
+    """Synchronized wall time per evaluation, without copying the result to NumPy."""
+    sync = mx._cpp.synchronize
+    with open(target + ".fields", "wb") as stream:
+        for name in OPERATORS:
+            field = getattr(magnet, name)
+            execute = field._impl.exec
+            for _ in range(8):
+                execute()
+            samples = []
+            for _ in range(repeats):
+                sync()
+                start = time.perf_counter_ns()
+                for _ in range(FILM_BATCH):
+                    execute()
+                sync()
+                samples.append((time.perf_counter_ns() - start) / (1e6 * FILM_BATCH))
+            data["ms"][name] = samples
+            np.save(stream, field.eval(), allow_pickle=False)
+
+
 def worker(args):
     variant, target = args.worker
     bindings = (args.build / args.backend / variant / args.precision / "src/bindings").resolve()
@@ -89,6 +114,8 @@ def worker(args):
         np.save(stream, state, allow_pickle=False)
         for case in CASES:
             world, host, subs = initial(mx, case)
+            if case == "film_local":
+                time_film_operators(mx, host, data, target, args.repeats)
             solver = world.timesolver
             solver.steps(2, initial_timestep=1e-14)
             samples, energies = [], []
@@ -112,7 +139,9 @@ def worker(args):
 
 
 def compare(args):
-    variants = ("V05", args.candidate)
+    film = args.candidate == "V10"
+    variants = ("V09" if film else "V05", args.candidate)
+    field_errors = {name: 0.0 for name in OPERATORS} if film else {}
     tol = 2e-5 if args.precision == "SINGLE" else 1e-11
     runs, device = [], None
     maximum = {case: 0.0 for case in ("rejection", *CASES)}
@@ -125,7 +154,7 @@ def compare(args):
                 subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
                                 "--backend", args.backend, "--precision", args.precision,
                                 "--build", str(args.build.resolve()), "--repeats", str(args.repeats),
-                                "--worker", variant, prefix], check=True)
+                                "--candidate", args.candidate, "--worker", variant, prefix], check=True)
                 run = json.loads(Path(prefix + ".json").read_text())
                 device = device or run["device"]
                 if device != run["device"]:
@@ -133,7 +162,15 @@ def compare(args):
                 pair[variant] = run
             a, b = (pair[v] for v in variants)
             np.testing.assert_allclose(a["accepted_s"], b["accepted_s"], atol=0, rtol=tol)
-            with open(Path(tmp) / "V05.npy", "rb") as old, open(Path(tmp) / (args.candidate + ".npy"), "rb") as new:
+            if film:
+                with open(Path(tmp) / "V09.fields", "rb") as old, open(Path(tmp) / "V10.fields", "rb") as new:
+                    for name in OPERATORS:
+                        x, y = (np.load(s, allow_pickle=False) for s in (old, new))
+                        if x.shape != y.shape or not np.isfinite(x).all() or not np.isfinite(y).all():
+                            raise ValueError(name)
+                        field_errors[name] = max(field_errors[name], float(np.max(np.abs(x - y))))
+                        np.testing.assert_allclose(x, y, atol=tol, rtol=tol, err_msg=name)
+            with open(Path(tmp) / (variants[0] + ".npy"), "rb") as old, open(Path(tmp) / (args.candidate + ".npy"), "rb") as new:
                 for case in maximum:
                     for _ in range(1 if case == "rejection" else args.repeats):
                         x, y = (np.load(stream, allow_pickle=False) for stream in (old, new))
@@ -152,7 +189,7 @@ def compare(args):
                         energy_error[case] = max(energy_error[case], err)
             runs.append(pair)
     summary = {}
-    for case in CASES:
+    for case in (*CASES, *field_errors):
         x, y = (float(np.median([r[v]["ms"][case] for r in runs])) for v in variants)
         summary[case] = {"baseline_ms": x, "candidate_ms": y, "ratio": x / y}
         print(f"{case:20} {x:8.4f} -> {y:8.4f} ms   {x/y:.3f}x")
@@ -161,6 +198,8 @@ def compare(args):
                    fft_rank=os.getenv("MUMAXPLUS_FFT_RANK", "auto"), tolerance=tol,
                    max_abs_m=maximum, max_relative_energy=energy_error, summary=summary,
                    rounds=runs, passed=True)
+    if film:
+        payload.update(max_abs_field_T=field_errors, operator_batch=FILM_BATCH)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(payload, f, allow_nan=False, indent=2)
@@ -172,12 +211,14 @@ if __name__ == "__main__":
     parser.add_argument("--backend", choices=("CUDA", "METAX"), default="METAX")
     parser.add_argument("--precision", choices=("SINGLE", "DOUBLE"), default="SINGLE")
     parser.add_argument("--build", default=ROOT / "build/check", type=Path)
-    parser.add_argument("--candidate", choices=("V06", "V07", "V08", "V09"), default="V09")
+    parser.add_argument("--candidate", choices=("V06", "V07", "V08", "V09", "V10"), default="V10")
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--worker", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.candidate == "V10":
+        CASES["film_local"] = (1, 1024, 512, False)
     if args.rounds < 1 or args.repeats < 1:
         parser.error("rounds and repeats must be positive")
     if args.worker:
