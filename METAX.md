@@ -2,6 +2,61 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.18 三维退磁场融合算子
+
+[开发报告](reports/v0.18/MuMaxPlus-MetaX-v0.18.pdf) · [LaTeX 源稿](reports/v0.18/MuMaxPlus-MetaX-v0.18.tex) · [主对照](test/metax/results/v0.18/fft-summary.csv) · [同版本算子对照](test/metax/results/v0.18/operator-pairs.csv) · [首用和顺序敏感性](test/metax/results/v0.18/fft-sensitivity.csv) · [计划与工作区](test/metax/results/v0.18/fft-split.csv) · [复核脚本](test/metax/results/v0.18/check_release.py)
+
+[测试提交 15d76ee](https://github.com/ymguo-phy/mumaxplusmetax/commit/15d76ee00a45f807b663736d2aed49aee9d264f2) 同时包含两版。独立基线 [metax-v0.17-frozen](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.17-frozen) 保留在 `d44b536`。直接构建默认仍为 BASELINE。每份源码、后端、版本和精度应使用独立构建目录。
+
+在准备好依赖的 Linux 终端，从仓库根目录对当前设备复测。命令不会创建云资源。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V18
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d)"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PLAN MUMAXPLUS_FFT_SPLIT MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK
+unset MUMAXPLUS_FFT_TENSOR MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FFT_FILM MUMAXPLUS_VOLUME_EXCHANGE MUMAXPLUS_VOLUME_RK
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS
+bash test/metax/verify.sh || exit 1
+for variant in V17 V18; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+```
+
+在 V18 扩展中，`MUMAXPLUS_FFT_SPLIT=auto` 默认为满足条件的 8、12、16 层体网格增加融合候选。外轴补零后分别为 16、24、32 点。用 `native`、`tiled`、`strided`、`fused` 分别请求原生、分块转置、跨步或融合路径。切换策略要在设置环境变量后重建模型。下面的诊断返回当前线程最近一次计划选择。
+
+```python
+import os
+os.environ["MUMAXPLUS_FFT_SPLIT"] = "auto"
+import mumaxplus as mx
+assert mx.GPU_VARIANT == "V18"
+world = mx.World((3e-9,) * 3)
+magnet = mx.Ferromagnet(world, mx.Grid((96, 48, 12)))
+magnet.msat = 8e5
+magnet.magnetization = (0.6, 0, 0.8)
+magnet.demag_field.eval()
+print(mx._cpp.fft_split_info())
+```
+
+- 用 `selected` 核对路径是否实际命中。超过支持范围或探测失败时，可回退到原生路径。主对照会清空强制选路开关，额外轮换固定策略。
+- `MUMAXPLUS_FFT_PLAN=auto` 在双精度中尝试将平面计划绑定到同一流上已有的原生工作区。`shared_workspace` 表示是否复用非空缓冲区，`inner_workspace_bytes` 表示显式复用时平面正逆两方向的最大需求。`reused` 单独记录存活分解句柄是否被另一个模型复用。
+- 同版本的算子试验只统计三个强制请求均命中的轮次。对比融合与分块转置时，用 `event_inner` 比较正变换、张量与逆变换三段之和，融合路径的张量段也计入外轴变换。
+- `python -I -B test/metax/results/v0.18/check_release.py` 从四份 JSON 和 CUDA 分配记录离线复算，不需要 SDK。完整场在采集时逐点比较，归档只保留误差摘要。
+
+要在 NVIDIA 设备补测活跃分配量与混合执行器，先用 CUDA 后端和本机设备名完成上面的构建，设置好 `CUDA_HOME` 和 `CUPTI_ROOT`。选择未使用的输出路径。
+
+```bash
+p=test/metax/results/v0.18/profile
+bash "$p/profile_memory.sh" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/memory.csv"
+python3 -I -B "$p/mixed.py" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/mixed.csv"
+```
+
 ## V0.17 规则网格分解式 FFT
 
 [开发报告](reports/v0.17/MuMaxPlus-MetaX-v0.17.pdf) · [LaTeX 源稿](reports/v0.17/MuMaxPlus-MetaX-v0.17.tex) · [主对照](test/metax/results/v0.17/fft-summary.csv) · [选路与批次](test/metax/results/v0.17/fft-split.csv) · [强制切换](test/metax/results/v0.17/fft-control.csv) · [设备事件](test/metax/results/v0.17/fft-events.csv) · [独立轨迹](test/metax/results/v0.17/fft-trajectory.csv)

@@ -3,6 +3,12 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V18 fused demagnetizing operators
+
+- Fused 24- and 32-point forward transforms, the three-component tensor product and cropped inverse transforms. Eligible double-precision split plans can borrow the native FFT work area on the same stream.
+- Both C550 precisions passed 408 checks each. On the four tested 12- and 16-layer volumes, step time fell by 9.67–26.40% in FP32 and 14.18–17.83% in FP64. On the eight-layer control it rose by 0.33% and 0.36% respectively. Search overhead can outweigh steady-state gains on short runs.
+- Published [paired data](test/metax/results/v0.18/), [operator controls](test/metax/results/v0.18/operator-pairs.csv), [CUDA allocation traces](test/metax/results/v0.18/profile/) and the [development report](reports/v0.18/MuMaxPlus-MetaX-v0.18.pdf). The frozen V17 commit is `d44b536`.
+
 ## 2027-01-01 · V17 split FFTs for regular grids
 
 - Preserved [V16 at c2d344b](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.16-frozen). [Tested commit 30a473a](https://github.com/ymguo-phy/mumaxplusmetax/commit/30a473aec75c28f7a19a6c53d812eecf64840246) batches only occupied planes and compares strided, tiled and native transforms. Eight-layer volumes can also fuse the two 16-point FFTs with the demagnetization tensor product.
