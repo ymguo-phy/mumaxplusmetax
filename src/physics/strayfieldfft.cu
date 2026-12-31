@@ -316,9 +316,15 @@ class DeferredFFT final : public StrayFieldExecutor {
   double eps() const override { return eps_; }
   double switchingradius() const override { return radius_; }
   const StrayFieldKernel& kernel() const override {
-    if (!kernel_)
+    if (!kernel_) {
       kernel_ = std::make_unique<StrayFieldKernel>(
           grid_, magnet_->world(), order_, eps_, radius_);
+    } else if (!kernel_->matchesBoundary()) {
+      // Stand-alone Python StrayField objects are not registered with the
+      // world. Drop spectra before recomputing the real-space kernel.
+      plans_.reset();
+      kernel_->compute();
+    }
     return *kernel_;
   }
   Field exec() const override { return planned().exec(); }
@@ -326,9 +332,10 @@ class DeferredFFT final : public StrayFieldExecutor {
 
  private:
   const StrayFieldFFTExecutor& planned() const {
+    const auto& current = kernel();
     if (!plans_)
       plans_ = std::make_unique<StrayFieldFFTExecutor>(magnet_, system_,
-                                                       kernel(), rank_);
+                                                       current, rank_);
     return *plans_;
   }
   const Grid grid_;

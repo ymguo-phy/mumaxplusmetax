@@ -126,9 +126,22 @@ __global__ void k_strayFieldKernel(CuField kernel,
 }
 
 void StrayFieldKernel::compute() {
-  cudaLaunch(grid().ncells(), k_strayFieldKernel, kernel_->cu(), mastergrid(),
-             pbcRepetitions(), order_, eps_, switchingradius_);
+  const Grid master = mastergrid();
+  const int3 reps = pbcRepetitions();
+  cudaLaunch(grid().ncells(), k_strayFieldKernel, kernel_->cu(), master,
+             reps, order_, eps_, switchingradius_);
+#ifdef MUMAXPLUS_V11
+  period_ = master.size();
+  repetitions_ = reps;
+#endif
 }
+
+#ifdef MUMAXPLUS_V11
+bool StrayFieldKernel::matchesBoundary() const {
+  // Only the translation lengths enter the kernel, not the master origin.
+  return period_ == mastergrid().size() && repetitions_ == pbcRepetitions();
+}
+#endif
 
 Grid StrayFieldKernel::grid() const {
   return kernelSystem()->grid();

@@ -67,15 +67,16 @@ StrayFieldBruteExecutor::StrayFieldBruteExecutor(const Magnet* magnet,
 Field StrayFieldBruteExecutor::exec() const {
   Field h(system_, 3);
   int ncells = h.grid().ncells();
+  const auto& current = kernel().field();
 
   if (const Ferromagnet* mag = magnet_->asFM()) {
     auto m = mag->magnetization()->field().cu();
     auto msat = mag->msat.cu();
-    cudaLaunch(ncells, k_demagfield, h.cu(), m, kernel_.field().cu(), msat);
+    cudaLaunch(ncells, k_demagfield, h.cu(), m, current.cu(), msat);
   } else {
     auto hostmag = evalHMFullMag(magnet_->asHost());
     auto msat = Parameter(magnet_->system(), 1.0);
-    cudaLaunch(ncells, k_demagfield, h.cu(), hostmag.cu(), kernel_.field().cu(),
+    cudaLaunch(ncells, k_demagfield, h.cu(), hostmag.cu(), current.cu(),
                msat.cu());
   }
   return h;

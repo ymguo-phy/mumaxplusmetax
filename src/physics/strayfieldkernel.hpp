@@ -36,12 +36,18 @@ class StrayFieldKernel {
   const Field& field() const;
 
   void compute();
+#ifdef MUMAXPLUS_V11
+  bool matchesBoundary() const;
+#endif
 
  private:
   std::unique_ptr<Field> kernel_;
   int order_;
   double eps_;
   double switchingradius_;
+#ifdef MUMAXPLUS_V11
+  int3 period_{}, repetitions_{};
+#endif
 
  public:
   // Helper function which determines the kernel grid

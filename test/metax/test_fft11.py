@@ -113,6 +113,31 @@ def test_far_dipole_limit(axis):
                                    expected, rtol=2e-6, atol=0)
 
 
+@pytest.mark.parametrize("materialized", ["none", "kernel", "eval", "brute"])
+def test_external_field_tracks_pbc(materialized):
+    world = mx.World((2e-9,) * 3)
+    grid = mx.Grid((8, 3, 1))
+    mag = mx.Ferromagnet(world, grid)
+    mag.msat = 8e5
+    mag.magnetization = (1, 0, 0)
+    field = mx.StrayField(mag, grid)
+    if materialized == "kernel":
+        _ = field.kernel
+    if materialized == "brute":
+        field.set_method("brute")
+    if materialized in ("brute", "eval"):
+        field.eval()
+    for period, repetitions in ((8, 1), (12, 1), (12, 2), (0, 0)):
+        if period:
+            world.set_pbc((repetitions, 0, 0), mx.Grid((period, 0, 0)))
+        else:
+            world.unset_pbc()
+        direct = mx.StrayField(mag, grid)
+        direct.set_method("brute")
+        check(field.eval(), direct.eval())
+        check(field.kernel, direct.kernel)
+
+
 # Invoke explicitly in a separate Python process. A native assert in a broken
 # vendor library cannot be caught as a Python exception in the main test suite.
 def long_line():

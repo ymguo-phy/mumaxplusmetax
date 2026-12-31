@@ -44,8 +44,14 @@ class StrayFieldBruteExecutor : public StrayFieldExecutor {
   /** Return the switching radius. */
   double switchingradius() const { return kernel_.switchingradius(); }
 
-  const StrayFieldKernel& kernel() const { return kernel_; }
+  const StrayFieldKernel& kernel() const {
+#ifdef MUMAXPLUS_V11
+    if (!kernel_.matchesBoundary())
+      kernel_.compute();
+#endif
+    return kernel_;
+  }
 
  private:
-  StrayFieldKernel kernel_;
+  mutable StrayFieldKernel kernel_;
 };
