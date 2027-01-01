@@ -5,12 +5,25 @@
 #include "fftfused17.cuh"
 #ifdef MUMAXPLUS_V18
 #include "fftfused18.cuh"
+#ifdef MUMAXPLUS_V19
+#include "ffteight19.cuh"
+#include "fftroute19.cuh"
+#endif
 #endif
 
 namespace fftsplit17 {
 namespace {
 thread_local Info latest;
+#ifdef MUMAXPLUS_V19
+struct Decision {
+  int device;
+  std::string scope, policy;
+  Info result;
+};
+thread_local std::vector<Decision> decisions;
+#else
 thread_local std::vector<std::pair<int, Info>> decisions;
+#endif
 
 #if FP_PRECISION == SINGLE
 #ifdef MUMAXPLUS_METAX
@@ -138,6 +151,9 @@ struct Plan {
         innerBatch(3*length/2/parts), outerBatch(fused ? 0 : 3*bins/parts) {}
 
 #ifdef MUMAXPLUS_V18
+#ifdef MUMAXPLUS_V19
+  bool legacy8 = false;
+#endif
   bool sharedWorkspace = false;
   size_t innerBytes = 0;
 #endif
@@ -193,6 +209,10 @@ struct Plan {
 #ifdef MUMAXPLUS_V18
       if (length == 24) fused24(work, matrix, bins);
       else if (length == 32) fused32(work, matrix, bins);
+      else
+#endif
+#ifdef MUMAXPLUS_V19
+      if (!legacy8) fusedEight19(work, matrix, bins);
       else
 #endif
         fused16(work, matrix, bins);
@@ -340,21 +360,39 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
   const int pairs = volume ? 3 : 2;
   auto* k = reinterpret_cast<VolumePair*>(tensor);
   const auto stream = getCudaStream();
+#ifdef MUMAXPLUS_V19
+  const char* override8 = std::getenv("MUMAXPLUS_FFT8");
+  const std::string eight = override8 ? override8 : "auto";
+  if (eight != "auto" && eight != "legacy")
+    throw std::invalid_argument("MUMAXPLUS_FFT8 must be auto or legacy");
+  auto slot = [&](const std::string& name) {
+    return name == "fused" && s.z == 8 && info.fft8 == "legacy" ? "fused-old" : name;
+  };
+#else
+  auto slot = [](const std::string& name) { return name; };
+#endif
   auto acquire = [&](const std::string& name) -> std::shared_ptr<Plan> {
     if (name == "native") return {};
     if (pair) {
-      if (auto cached = pair->splitPlans[name].lock()) {
+      if (auto cached = pair->splitPlans[slot(name)].lock()) {
         info.reused = true;
         return cached;
       }
     }
-    return make(name, p, pair);
+    auto plan = make(name, p, pair);
+#ifdef MUMAXPLUS_V19
+    if (plan) plan->legacy8 = info.fft8 == "legacy";
+#endif
+    return plan;
   };
   auto activate = [&](std::shared_ptr<Plan> plan) {
     info.poolExtraBytes = (capacityReals - 3*cells)*sizeof(real);
 #ifdef MUMAXPLUS_V18
     info.sharedWorkspace = plan && plan->sharedWorkspace;
     info.innerWorkspaceBytes = plan ? plan->innerBytes : 0;
+#endif
+#ifdef MUMAXPLUS_V19
+    if (!plan || !plan->fused || s.z != 8) info.fft8 = "none";
 #endif
     if (!plan) info.reused = false;
     if (!plan) {
@@ -368,7 +406,7 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
     } else {
       if (plan->reals() > capacityReals)
         throw std::logic_error("Incompatible FFT temporary buffer capacity");
-      if (pair) pair->splitPlans[info.selected] = plan;
+      if (pair) pair->splitPlans[slot(info.selected)] = plan;
       info.innerBatch = plan->innerBatch;
       info.outerBatch = plan->outerBatch;
       if (plan->tiled) {
@@ -385,6 +423,35 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
     return plan;
   };
 
+#ifdef MUMAXPLUS_V19
+  const std::string scope = automatic ? fftroute19::directory() : "";
+  const std::string policy = fftplan16::mode() + "/" + eight;
+  auto remember = [&]() {
+    if (decisions.size() == 64) decisions.erase(decisions.begin());
+    decisions.push_back({device, scope, policy, info});
+  };
+  if (automatic) {
+    for (const auto& entry : decisions) {
+      if (entry.device == device && entry.result.xyz == info.xyz &&
+          entry.scope == scope && entry.policy == policy) {
+        info = entry.result;
+        info.source = "memory";
+        info.validationMs = 0;
+        return activate(acquire(info.selected));
+      }
+    }
+  }
+  const auto lookup = TuneClock::now();
+  const std::string key = scope.empty() ? "" : fftroute19::key(s,p);
+  const bool cached = automatic && fftroute19::read(scope, key, info);
+  // A native decision has no alternative code or data layout to validate.
+  if (cached && info.selected == "native") {
+    info.source = "disk";
+    info.validationMs = std::chrono::duration<double,std::milli>(TuneClock::now()-lookup).count();
+    remember();
+    return activate({});
+  }
+#else
   if (automatic) {
     for (const auto& entry : decisions)
       if (device == entry.first && info.xyz == entry.second.xyz) {
@@ -394,8 +461,17 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
       }
   }
 
+#endif
   const auto start = TuneClock::now();
+#ifdef MUMAXPLUS_V19
+  // planTensor just returned this size class to the same-stream pool.
+  // Only the reference and (when needed) permuted coefficients are extra.
+  GpuBuffer<real> pool(capacityReals);
+  real* data = pool.get();
+  const size_t words = size_t(3)*cells + size_t(2*pairs)*n;
+#else
   const size_t words = size_t(3)*cells + size_t(6+2*pairs)*n;
+#endif
   Probe scratch;
   if (available < size_t(32)*cells*sizeof(real) ||
       !scratch.allocate(words*sizeof(real)+sizeof(int))) {
@@ -403,8 +479,12 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
     return activate({});
   }
   real* ref = scratch.scratch;
+#ifdef MUMAXPLUS_V19
+  auto* transposed = reinterpret_cast<VolumePair*>(ref+3*cells);
+#else
   real* data = ref + 3*cells;
   auto* transposed = reinterpret_cast<VolumePair*>(data+6*n);
+#endif
   int* bad = reinterpret_cast<int*>(ref+words);
   auto native = [&]() {
     cudaLaunch(cells, k_seed_split, ref, cells, cells/2);
@@ -412,13 +492,11 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
     multiply(volume, spectrum, k, n);
     checkCufftResult(ifftExec(backward, spectrum, ref));
   };
-  if (automatic) info.trials["native"] = bench(native);
-  else native();
 
-  for (const std::string name : {"fused", "tiled", "strided"}) {
-    if ((!automatic && mode != name) || (name == "fused" && !supportsFusion(s.z))) continue;
-    auto candidate = automatic ? make(name, p, pair) : acquire(name);
-    if (!candidate) continue;
+  // A replay must pass the same impulse test as a new candidate. Never
+  // restore a handle, address, dimension or tensor from an external file.
+  auto evaluate = [&](const std::shared_ptr<Plan>& candidate, double* us) {
+    if (!candidate) return false;
     if (candidate->tiled)
       transpose(transposed, static_cast<const VolumePair*>(k), bins, length, length, bins, pairs);
     auto run = [&]() {
@@ -433,18 +511,66 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
                  static_cast<const real*>(ref), cells/2, bad);
       checkProbe(cudaStreamSynchronize(stream));
       checkProbe(cudaMemcpy(&fail, bad, sizeof(int), cudaMemcpyDeviceToHost));
-      if (fail) continue;
-      if (!automatic) {
-        info.source = "forced";
-        info.selected = name;
-        return activate(candidate);
-      }
-      info.trials[name] = bench(run);
+      if (fail) return false;
+      if (us) *us = bench(run);
+      return true;
     } catch (const Plan::Rejected&) {
-      // Local FFT status failures are optional only during the search.
-      // Synchronize to propagate asynchronous faults before retrying.
       skipRejectedPlan();
+      return false;
     }
+  };
+
+#ifdef MUMAXPLUS_V19
+  if (cached) {
+    auto candidate = acquire(info.selected);
+    native();
+    if (evaluate(candidate, nullptr)) {
+      info.source = "disk";
+      info.validationMs = std::chrono::duration<double,std::milli>(TuneClock::now()-lookup).count();
+      remember();
+      return activate(candidate);
+    }
+    info = Info{};
+    info.xyz = {p.x,p.y,p.z};
+  }
+#endif
+  if (automatic) info.trials["native"] = bench(native);
+  else native();
+
+  for (const std::string name : {"fused", "tiled", "strided"}) {
+    if ((!automatic && mode != name) || (name == "fused" && !supportsFusion(s.z))) continue;
+#ifdef MUMAXPLUS_V19
+    if (name == "fused" && s.z == 8) {
+      info.fft8 = eight;
+      if (automatic) {
+        // Each layout is checked independently before it can win.
+        // Both use identical inner plans, so only the outer operator changes.
+        auto candidate = make(name, p, pair);
+        if (!candidate) continue;
+        double best = 0;
+        for (bool legacy : {true, false}) {
+          if (!legacy && eight == "legacy") continue;
+          candidate->legacy8 = legacy;
+          double us = 0;
+          if (evaluate(candidate, &us) && (!best || us < best)) {
+            best = us;
+            info.fft8 = legacy ? "legacy" : "auto";
+          }
+        }
+        if (best) info.trials[name] = best;
+        continue;
+      }
+    }
+#endif
+    auto candidate = automatic ? make(name, p, pair) : acquire(name);
+    double us = 0;
+    if (!evaluate(candidate, automatic ? &us : nullptr)) continue;
+    if (!automatic) {
+      info.source = "forced";
+      info.selected = name;
+      return activate(candidate);
+    }
+    info.trials[name] = us;
   }
   if (!automatic) {
     info.source = "fallback";
@@ -458,8 +584,14 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
       cutoff = trial.second;
     }
   info.probeMs = std::chrono::duration<double,std::milli>(TuneClock::now()-start).count();
+#ifdef MUMAXPLUS_V19
+  if (info.selected != "fused") info.fft8 = "none";
+  fftroute19::write(scope, key, info);
+  remember();
+#else
   if (decisions.size() == 64) decisions.erase(decisions.begin());
   decisions.emplace_back(device, info);
+#endif
   return activate(acquire(info.selected));
 }
 }  // namespace

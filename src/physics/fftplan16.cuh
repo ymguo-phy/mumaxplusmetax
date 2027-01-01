@@ -139,7 +139,13 @@ void prune() {
 static std::shared_ptr<Pair> acquire(int rank, int* dims, int* packed,
                                      int cells, int ncells, bool trial = false) {
   const auto policy = mode();
+#ifdef MUMAXPLUS_V19
+  // Share the full-sized spectrum and one work area in either precision.
+  // Real tensors and the V15 real-batch pool remain independent.
+  const bool eligible = rank >= 2 && policy != "off";
+#else
   const bool eligible = sizeof(real) == 8 && rank >= 2 && policy != "off";
+#endif
   if (!trial && !eligible) return {};
   Key key{-1, rank, getCudaStream(), {}, eligible && policy == "auto"};
   std::copy_n(dims, rank, key.dims.begin());

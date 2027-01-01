@@ -18,7 +18,8 @@ case "$candidate" in
   V16) baseline=V15; rounds=6; repeats=11 ;;
   V17) baseline=V16; rounds=6; repeats=11 ;;
   V18) baseline=V17; rounds=6; repeats=11 ;;
-  *) echo "Expected V06 through V18" >&2; exit 2 ;;
+  V19) baseline=V18; rounds=6; repeats=11 ;;
+  *) echo "Expected V06 through V19" >&2; exit 2 ;;
 esac
 read -r -a precisions <<< "${MUMAXPLUS_VERIFY_PRECISIONS-SINGLE DOUBLE}"
 if (( ${#precisions[@]} == 0 )); then
@@ -72,7 +73,7 @@ for precision in "${precisions[@]}"; do
     MUMAXPLUS_VARIANT="$baseline" bash test/metax/check.sh full
   fi
   MUMAXPLUS_VARIANT="$candidate" bash test/metax/check.sh full
-  if [[ "$candidate" == V16 || "$candidate" == V17 || "$candidate" == V18 ]]; then
+  if [[ "$candidate" == V16 || "$candidate" == V17 || "$candidate" == V18 || "$candidate" == V19 ]]; then
     "$py" "test/metax/compare_fft${candidate#V}.py" --backend "$backend" --build "$MUMAXPLUS_BUILD_ROOT" \
       --precision "$precision" --rounds "${MUMAXPLUS_ROUNDS:-$rounds}" \
       --repeats "${MUMAXPLUS_REPEATS:-$repeats}" --output "$result/$precision.json"

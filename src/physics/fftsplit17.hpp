@@ -12,6 +12,10 @@ struct Info {
   int innerBatch = 3, outerBatch = 0;
   size_t extraBytes = 0, poolExtraBytes = 0;
   bool reused = false;
+#ifdef MUMAXPLUS_V19
+  std::string cacheStatus = "off", fft8 = "none";
+  double validationMs = 0;
+#endif
 #ifdef MUMAXPLUS_V18
   bool sharedWorkspace = false;
   size_t innerWorkspaceBytes = 0;

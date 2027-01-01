@@ -195,3 +195,8 @@ bool save(const FFTTuningInfo& row, const std::string& identity) {
   }
 }
 }  // namespace fftcache
+
+#ifdef MUMAXPLUS_V19
+#define MUMAX_ROUTE19_STORAGE
+#include "fftroute19.cuh"
+#endif

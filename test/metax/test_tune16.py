@@ -8,7 +8,7 @@ import pytest
 import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V16", "V17", "V18"), reason="V16 volume tuning")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V16", "V17", "V18", "V19"), reason="V16 volume tuning")
 SIZE = (105, 63, 9)
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 CELL = (3e-9, 1.7e-9, 2.2e-9)

@@ -83,6 +83,11 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
     out["probe_ms"] = i.probeMs;
     out["pool_extra_bytes"] = i.poolExtraBytes;
     out["reused"] = i.reused;
+#ifdef MUMAXPLUS_V19
+    out["cache_status"] = i.cacheStatus;
+    out["fft8"] = i.fft8;
+    out["validation_ms"] = i.validationMs;
+#endif
 #ifdef MUMAXPLUS_V18
     out["shared_workspace"] = i.sharedWorkspace;
     out["inner_workspace_bytes"] = i.innerWorkspaceBytes;
