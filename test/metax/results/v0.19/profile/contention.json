@@ -1,0 +1,180 @@
+{
+  "grid": [
+    96,
+    48,
+    12
+  ],
+  "file_counts": [
+    0,
+    2,
+    2
+  ],
+  "records": {
+    "DOUBLE": [
+      "fused",
+      145.675123,
+      {
+        "fused": 525.779,
+        "native": 2209.3053333333332,
+        "strided": 1501.0743333333332,
+        "tiled": 1431.2203333333334
+      }
+    ],
+    "SINGLE": [
+      "strided",
+      156.576759,
+      {
+        "fused": 951.1046666666666,
+        "native": 1527.6423333333332,
+        "strided": 896.1990000000001,
+        "tiled": 1148.4289999999999
+      }
+    ]
+  },
+  "rows": [
+    {
+      "precision": "SINGLE",
+      "native": "native",
+      "source": "probe",
+      "status": "saved",
+      "decision": [
+        "tiled",
+        150.003517,
+        {
+          "fused": 1011.3383333333333,
+          "native": 1596.356,
+          "strided": 2254.425333333333,
+          "tiled": 414.336
+        }
+      ],
+      "max_abs_T": 0.0,
+      "peak_T": 1.0263925790786743
+    },
+    {
+      "precision": "DOUBLE",
+      "native": "native",
+      "source": "probe",
+      "status": "saved",
+      "decision": [
+        "fused",
+        142.005293,
+        {
+          "fused": 1126.0040000000001,
+          "native": 2004.0636666666667,
+          "strided": 1675.7276666666667,
+          "tiled": 1334.2616666666665
+        }
+      ],
+      "max_abs_T": 4.440892098500626e-16,
+      "peak_T": 1.0194473137356361
+    },
+    {
+      "precision": "SINGLE",
+      "native": "native",
+      "source": "probe",
+      "status": "saved",
+      "decision": [
+        "tiled",
+        149.530309,
+        {
+          "fused": 584.2520000000001,
+          "native": 1260.424,
+          "strided": 2189.252,
+          "tiled": 97.79166666666667
+        }
+      ],
+      "max_abs_T": 0.0,
+      "peak_T": 0.9596701860427856
+    },
+    {
+      "precision": "DOUBLE",
+      "native": "native",
+      "source": "probe",
+      "status": "saved",
+      "decision": [
+        "fused",
+        144.296953,
+        {
+          "fused": 1102.5923333333333,
+          "native": 2155.8936666666664,
+          "strided": 1645.233,
+          "tiled": 1175.2263333333333
+        }
+      ],
+      "max_abs_T": 4.440892098500626e-16,
+      "peak_T": 1.0065589749645891
+    },
+    {
+      "precision": "SINGLE",
+      "native": "native",
+      "source": "probe",
+      "status": "saved",
+      "decision": [
+        "strided",
+        156.576759,
+        {
+          "fused": 951.1046666666666,
+          "native": 1527.6423333333332,
+          "strided": 896.1990000000001,
+          "tiled": 1148.4289999999999
+        }
+      ],
+      "max_abs_T": 0.0,
+      "peak_T": 1.0110623836517334
+    },
+    {
+      "precision": "DOUBLE",
+      "native": "native",
+      "source": "probe",
+      "status": "saved",
+      "decision": [
+        "fused",
+        145.675123,
+        {
+          "fused": 525.779,
+          "native": 2209.3053333333332,
+          "strided": 1501.0743333333332,
+          "tiled": 1431.2203333333334
+        }
+      ],
+      "max_abs_T": 4.440892098500626e-16,
+      "peak_T": 0.9179503303627461
+    },
+    {
+      "precision": "SINGLE",
+      "native": "native",
+      "source": "disk",
+      "status": "hit",
+      "decision": [
+        "strided",
+        156.576759,
+        {
+          "fused": 951.1046666666666,
+          "native": 1527.6423333333332,
+          "strided": 896.1990000000001,
+          "tiled": 1148.4289999999999
+        }
+      ],
+      "max_abs_T": 0.0,
+      "peak_T": 1.0164130926132202
+    },
+    {
+      "precision": "DOUBLE",
+      "native": "native",
+      "source": "disk",
+      "status": "hit",
+      "decision": [
+        "fused",
+        145.675123,
+        {
+          "fused": 525.779,
+          "native": 2209.3053333333332,
+          "strided": 1501.0743333333332,
+          "tiled": 1431.2203333333334
+        }
+      ],
+      "max_abs_T": 4.440892098500626e-16,
+      "peak_T": 1.0110420516664087
+    }
+  ]
+}

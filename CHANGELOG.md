@@ -3,6 +3,13 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V19 persistent route decisions, FP32 workspaces and eight-layer FFTs
+
+- Added validated cross-process route records, single-precision plan and workspace sharing, probe buffer reuse and a second eight-layer fused kernel. Preserved [V18 at 592465d](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.18-frozen).
+- Both C550 precisions passed 439 tests each. All 60 warm requests hit disk. Median model construction through first field took 15.52–41.12% less time. With two FP32 models after one step each, synchronized device-memory deltas fell by 50, 112 and 64 MiB on the three volumes.
+- On 128×64×8, median step time fell by 0.47% in FP32 and 1.74% in FP64. FP64 replayed the legacy layout and varied with run order. The FP32 film slowed by 2.47%. CUDA FP32 on 96×48×12 retained a poor initial choice and slowed by 43.40%.
+- Published [paired runs](test/metax/results/v0.19/), [route records](test/metax/results/v0.19/fft-cache.csv), [eight-layer controls](test/metax/results/v0.19/fft8-summary.csv), [memory snapshots](test/metax/results/v0.19/profile/) and the [development report](reports/v0.19/MuMaxPlus-MetaX-v0.19.pdf).
+
 ## 2027-01-01 · V18 fused demagnetizing operators
 
 - Fused 24- and 32-point forward transforms, the three-component tensor product and cropped inverse transforms. Eligible double-precision split plans can borrow the native FFT work area on the same stream.

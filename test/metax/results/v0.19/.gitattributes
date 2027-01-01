@@ -1,0 +1,3 @@
+*.csv text eol=lf
+profile/free-metax.json text eol=lf
+profile/device_memory.py text eol=lf

@@ -6,6 +6,8 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
+V19 persists validated FFT operator choices between processes, shares FP32 plans and work areas, and measures two fused kernel layouts on eight-layer grids. Build with `MUMAXPLUS_VARIANT=V19`. See the [guide](METAX.md), [report](reports/v0.19/MuMaxPlus-MetaX-v0.19.pdf), [cold and warm measurements](test/metax/results/v0.19/fft-cache.csv) and [frozen V18](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.18-frozen).
+
 V18 fuses the 24- and 32-point outer transforms with the demagnetizing tensor product, extending the existing eight-layer kernel to 12 and 16 layers. FP64 plane transforms can share the native FFT work area. Build with `MUMAXPLUS_VARIANT=V18`. See the [guide](METAX.md), [report](reports/v0.18/MuMaxPlus-MetaX-v0.18.pdf), [operator comparisons](test/metax/results/v0.18/operator-pairs.csv) and [frozen V17](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.17-frozen).
 
 V17 benchmarks regular-grid FFT decompositions against native multidimensional transforms. It batches occupied planes, supports tiled and strided outer transforms, and fuses the 16-point transform with the demag tensor product for eight-layer volumes. Set `MUMAXPLUS_VARIANT=V17`. See the [build guide](METAX.md), [report](reports/v0.17/MuMaxPlus-MetaX-v0.17.pdf), [paired measurements](test/metax/results/v0.17/) and [frozen V16](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.16-frozen).

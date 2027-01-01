@@ -2,6 +2,76 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.19 选路缓存、单精度显存与 8 层网格
+
+[开发报告](reports/v0.19/MuMaxPlus-MetaX-v0.19.pdf) · [LaTeX 源稿](reports/v0.19/MuMaxPlus-MetaX-v0.19.tex) · [主对照](test/metax/results/v0.19/fft-summary.csv) · [跨进程记录](test/metax/results/v0.19/fft-cache.csv) · [短任务估算](test/metax/results/v0.19/workloads.csv) · [8 层算子对照](test/metax/results/v0.19/fft8-summary.csv) · [显存记录](test/metax/results/v0.19/profile/) · [离线复核](test/metax/results/v0.19/check_release.py)
+
+[冻结 V0.18](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.18-frozen) 指向 `592465d`。主对照用同一份[源码 22db844](https://github.com/ymguo-phy/mumaxplusmetax/commit/22db8446e99f7faf1faa407601e68d985dba9c61) 编译 V18 和 V19。另用[设备显存脚本 d3c48b3](https://github.com/ymguo-phy/mumaxplusmetax/commit/d3c48b390b5fed56e12fac2e2b17a771ba3e0ad0) 复用两个版本的构建结果。
+
+### 建议用法
+
+构建选择 `MUMAXPLUS_VARIANT=V19`，直接用 CMake 或 pip 的默认变体仍是 BASELINE。以下示例在已加载 V19 的环境中运行。先设置选路、计划、缓存策略，再创建模型。把脚本在同一机器、相同环境下执行两次。
+
+```python
+from pathlib import Path
+import os
+os.environ["MUMAXPLUS_FFT_CACHE"] = str(Path("my-fft-cache").resolve())
+os.environ["MUMAXPLUS_FFT_SPLIT"] = "auto"
+os.environ["MUMAXPLUS_FFT_PLAN"] = "auto"
+os.environ["MUMAXPLUS_FFT8"] = "auto"
+
+import mumaxplus as mx
+assert mx.GPU_VARIANT == "V19"
+world = mx.World((3e-9,) * 3)
+magnet = mx.Ferromagnet(world, mx.Grid((128, 64, 8)))
+magnet.msat = 8e5
+magnet.magnetization = (0.6, 0, 0.8)
+magnet.demag_field.eval()
+print(mx._cpp.fft_split_info())
+print(mx._cpp.fft_plan_info())
+```
+
+- `source` 为 `probe` 时已重新计时，`cache_status=saved` 表示记录落盘。新进程命中显示 `disk/hit`。同进程再次建模可显示 `memory`。磁盘命中的 `probe_ms` 保留原搜索值，本次加载与校验开销看 `validation_ms`。
+- 未指定目录时沿用已有 FFT 网格缓存目录。选路文件单独命名为 `route19-*.fft`。缓存目录须为绝对路径，设为 `off` 可禁用磁盘缓存，同进程仍有内存记录。需要重测时指定一个新的空目录并重新启动进程。首次测量时尽量避免同设备并发重负载。
+- `MUMAXPLUS_FFT_SPLIT=auto` 在符合分解条件的 8 层网格上首次探测时比较原生、转置、跨步、融合路径。当 `MUMAXPLUS_FFT8=auto` 时，融合候选会实测旧版及小块布局。`fft8` 为 `legacy` 表示使用旧布局，`auto` 表示使用小块布局，`none` 表示没有使用 8 层融合。固定 `MUMAXPLUS_FFT_SPLIT=fused` 后，可切换 `MUMAXPLUS_FFT8=legacy` 和 `auto` 做布局对照。请求不满足条件时以 `selected` 为准。
+- `MUMAXPLUS_FFT_PLAN=auto` 尝试为两种精度启用显式工作区和同流计划共享。`shared` 只共享计划与频谱，工作区交给库管理。`off` 禁用共享。查询 `shared_workspace`、`inner_workspace_bytes` 与 `reused` 时，请区分共享非空工作区和复用活跃句柄。
+
+### 重做实验
+
+从项目根目录执行下列命令。构建依赖与环境准备见后文。请为不同源码版本、工具链使用独立构建目录。命令只使用当前可见设备。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V19
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d)"
+export MUMAXPLUS_EXPECT_DEVICE=C550 MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+unset MUMAXPLUS_FFT_PLAN MUMAXPLUS_FFT_SPLIT MUMAXPLUS_FFT_PADDING MUMAXPLUS_FFT_RANK
+unset MUMAXPLUS_FFT_TENSOR MUMAXPLUS_FFT_TUNE MUMAXPLUS_FFT_CACHE MUMAXPLUS_FFT_VOLUME
+unset MUMAXPLUS_FFT_FILM MUMAXPLUS_VOLUME_EXCHANGE MUMAXPLUS_VOLUME_RK
+unset MUMAXPLUS_FUSE_LLG MUMAXPLUS_VERIFY_PRECISIONS MUMAXPLUS_FFT8
+bash test/metax/verify.sh || exit 1
+for variant in V18 V19; do
+  for fp in SINGLE DOUBLE; do
+    MUMAXPLUS_FP_PRECISION="$fp" \
+    PYTHONPATH="$MUMAXPLUS_BUILD_ROOT/$MUMAXPLUS_BACKEND/$variant/$fp/src/bindings:$PWD" \
+      "${PYTHON:-python3}" test/metax/test_fft11.py || exit 1
+  done
+done
+p=test/metax/results/v0.19/profile
+python3 -I -B "$p/device_memory.py" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BACKEND" "$MUMAXPLUS_BUILD_ROOT/free.json"
+```
+
+`verify.sh` 以空目录开始，后五轮分别启动新进程。严格复测要求候选完整且目录可写。生产运行无有效缓存时仍可重新搜索。离线可在发布目录或解压包根目录执行 `python -I -B test/metax/results/v0.19/check_release.py`。
+
+在 CUDA 环境中另设 `MUMAXPLUS_BACKEND=CUDA` 和实际设备名，完成上述构建后配置 `CUDA_HOME`、`CUPTI_ROOT`。以下各项分别在新文件中保存分配流水、多个模型的交替调用结果和冷启动复测。复测只使用临时目录，不修改用户缓存。
+
+```bash
+bash "$p/profile_memory.sh" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/memory.csv"
+python3 -I -B "$p/mixed.py" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/mixed.csv"
+python3 -I -B "$p/refresh.py" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/refresh.json"
+python3 -I -B "$p/contention.py" "$PWD" "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/contention.json"
+```
+
 ## V0.18 三维退磁场融合算子
 
 [开发报告](reports/v0.18/MuMaxPlus-MetaX-v0.18.pdf) · [LaTeX 源稿](reports/v0.18/MuMaxPlus-MetaX-v0.18.tex) · [主对照](test/metax/results/v0.18/fft-summary.csv) · [同版本算子对照](test/metax/results/v0.18/operator-pairs.csv) · [首用和顺序敏感性](test/metax/results/v0.18/fft-sensitivity.csv) · [计划与工作区](test/metax/results/v0.18/fft-split.csv) · [复核脚本](test/metax/results/v0.18/check_release.py)
