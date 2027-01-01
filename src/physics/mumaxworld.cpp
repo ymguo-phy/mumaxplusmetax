@@ -171,7 +171,12 @@ void MumaxWorld::resetTimeSolverEquations(FM_Field torque) const {
 #if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
     const auto standard = torque.target<decltype(&torqueQuantity)>();
     if (standard && *standard == &torqueQuantity) {
-      eq.tryFilmStep = [magnet](const ButcherTableau& tableau, real dt) {
+      eq.tryFilmStep = [magnet, x = eq.x, rhs = eq.rhs, noise = eq.noiseTerm](
+                           const DynamicEquation& active,
+                           const ButcherTableau& tableau, real dt) {
+        // A C++ caller can copy an equation and replace any of its terms.
+        if (active.x != x || active.rhs != rhs || active.noiseTerm != noise)
+          return false;
         return tryFilmStep20(magnet, tableau, dt);
       };
     }

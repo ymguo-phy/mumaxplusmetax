@@ -21,9 +21,18 @@ TimeSolver::TimeSolver() {
 TimeSolver::~TimeSolver() {}
 
 void TimeSolver::setRungeKuttaMethod(RKmethod method) {
+#ifdef MUMAXPLUS_V20
+  // Evaluating the RHS may throw. Keep the old tableau and method paired
+  // until the replacement and its initial adaptive step are both ready.
+  auto next = std::make_unique<RungeKuttaStepper>(this, method);
+  if (!fixedTimeStep_)
+    timestep_ = sensibleTimeStep();
+  stepper_ = std::move(next);
+#else
   stepper_ = std::make_unique<RungeKuttaStepper>(this, method);
   if (!fixedTimeStep_)
     timestep_ = sensibleTimeStep();
+#endif
   method_ = method;
 }
 

@@ -779,7 +779,7 @@ bool StrayFieldFFTExecutor::tryUniformExchangeLlg(Field& out, const Ferromagnet*
 #if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
 bool StrayFieldFFTExecutor::tryFilmStep(const Ferromagnet* magnet,
                                          const ButcherTableau& tableau, real dt) const {
-  if (!fuseFilm_)
+  if (!fuseFilm_ || tableau.rkMatrix != ButcherTableau::DormandPrince.rkMatrix)
     return false;
   // Fixed Dormand-Prince: row 6 is the accepted solution, no k6 needed.
   // The original state remains immutable until the very last kernel.

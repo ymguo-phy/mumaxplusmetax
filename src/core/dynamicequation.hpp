@@ -25,7 +25,7 @@ class DynamicEquation {
 #if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
   // Only supplied by the built-in ferromagnetic torque equation.
   // False leaves the state untouched and requests the ordinary RK loop.
-  std::function<bool(const ButcherTableau&, real)> tryFilmStep;
+  std::function<bool(const DynamicEquation&, const ButcherTableau&, real)> tryFilmStep;
 #endif
 
   int ncomp() const;

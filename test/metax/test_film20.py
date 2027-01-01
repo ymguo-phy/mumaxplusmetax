@@ -147,3 +147,19 @@ def test_bad_option_keeps_state(monkeypatch):
         assert solver.time == t
     else:
         advance(solver, 1, eligible=False)
+
+
+def test_failed_method_change_keeps_tableau(monkeypatch):
+    ref_world, ref_m, ref_solver = model()
+    advance(ref_solver, 1, eligible=True)
+    world, m, solver = model()
+    solver.adaptive_timestep = True
+    with monkeypatch.context() as patch:
+        patch.setenv("MUMAXPLUS_FUSE_LLG", "invalid")
+        with pytest.raises(ValueError, match="MUMAXPLUS_FUSE_LLG"):
+            solver.set_method("Heun")
+    solver.adaptive_timestep = False
+    advance(solver, 1, eligible=True)
+    np.testing.assert_allclose(m.magnetization.eval(), ref_m.magnetization.eval(),
+                               rtol=0, atol=TOL)
+    assert solver.time == ref_solver.time
