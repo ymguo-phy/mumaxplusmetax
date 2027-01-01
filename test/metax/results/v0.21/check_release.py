@@ -1,6 +1,6 @@
 """Read-only V21 verification with Python 3.10+ and no GPU.
 
-Run from a release containing the four paired and two independent plane
+Run from a release containing the four paired, two independent plane and two cold-start
 JSONs and corresponding CSV exports.
 Use --root DIR for a separate data directory. --receipt PATH additionally
 checks a private cloud receipt against the public provenance and settlement.
@@ -9,6 +9,7 @@ This cannot remeasure timings, reconstruct discarded fields or query a live GPU.
 """
 import argparse
 import csv
+from hashlib import sha256
 from datetime import datetime
 from decimal import Decimal
 from itertools import product
@@ -24,8 +25,8 @@ import sys
 ROOT = Path(__file__).resolve().parent
 DEVICES = ("CUDA", "METAX")
 PRECISIONS = ("SINGLE", "DOUBLE")
-FULL_V21 = 528
-FOCUSED_V21 = 394
+FULL_V21 = 543
+FOCUSED_V21 = 409
 TESTS = {"V20": 487, "V21": FULL_V21}
 PAYMENTS = ("metax_coupon_cny", "cash_cny", "balance_cny", "credit_cny", "other_voucher_cny")
 GRIDS = ((96, 48, 12), (128, 64, 16), (128, 64, 8),
@@ -276,6 +277,27 @@ def main():
         assert len(raw["records"]) == 36 and len(raw["devices"]) == 12
         plane_devices[backend] = raw["devices"][0]
         assert all(device == plane_devices[backend] for device in raw["devices"])
+    if (root/"eight-provenance.csv").is_file():
+        extra_meta = {r["key"]:r["value"] for r in rows(root,"eight-provenance")}
+        assert extra_meta["revision"] == rev
+        bench = ROOT.parents[1]/"compare_eight21.py"
+        digest = sha256(bench.read_text(encoding="utf8").encode()).hexdigest()
+        assert extra_meta["script_sha256"] == digest
+        subprocess.run([sys.executable,"-I","-B",str(ROOT/"eight.py"),"--root",str(root)],check=True)
+        for backend in DEVICES:
+            path = root / f"{backend}-eight.json".lower()
+            raw = json.loads(path.read_text(encoding="utf8"),object_pairs_hook=unique_object)
+            assert raw["backend"] == backend and len(raw["rounds"]) == 6
+            assert all(m["device"] == plane_devices[backend]
+                       for rnd in raw["rounds"] for m in rnd["models"].values())
+        for name, count in (("eight-summary",12), ("eight-rounds",72)):
+            data = rows(root,name)
+            assert len(data) == count and all(row["revision"]==rev for row in data)
+        print("Verified six cold launch orders per device, including V19")
+    elif any(root.glob("*-eight.json")):
+        raise ValueError("Missing cold-start provenance")
+    if (ROOT/"pilot"/"verify_pilot.py").exists():
+        subprocess.run([sys.executable,"-I","-B",str(ROOT/"pilot"/"verify_pilot.py")],check=True)
     decisions = {}
     for backend, fp in product(DEVICES, PRECISIONS):
         path = root/f"{backend}-fft-{fp}.json".lower()

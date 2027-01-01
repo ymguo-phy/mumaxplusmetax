@@ -14,6 +14,7 @@ struct Info {
   std::string source = "skip", selected = "none", baseline = "none", fft8 = "none";
   std::string cacheStatus = "off";
   int chunks = 0, innerBatch = 0, rounds = 0;
+  bool stageFused = false;
   double tuneMs = 0, maxAbsM = 0;
   std::map<std::string, std::vector<double>> trials;
 };

@@ -59,7 +59,7 @@ COLS = {
                  "v20_validation_ms v20_second_source legacy_us auto_us fft8_rounds",
     "film-rk-steps": "round sampled_hits trajectory_hits v20_sampled_hits v20_trajectory_hits",
     "step-route": "round first_variant split field_fft8 source cache_status baseline selected "
-                  "chunks fft8 inner_batch rounds tune_ms max_abs_m v20_warmup_ms v21_warmup_ms "
+                  "chunks fft8 inner_batch rounds tune_ms stage_fused max_abs_m v20_warmup_ms v21_warmup_ms "
                   "v20_setup_ms v21_setup_ms v20_field_after_step_us v21_field_after_step_us "
                   "v20_step_us v21_step_us",
     "step-trials": "round candidate chunks fft8 inner_batch baseline selected median_us "
@@ -332,6 +332,7 @@ def sensitivity(tables, head, groups):
 
 def check_step(info, key, split, tol, warmup_ms):
     fp, layers, rnd = key[1], key[4], key[-1]
+    assert info["stage_fused"] is (layers != 1 and split == "fused")
     assert type(info["chunks"]) is int and type(info["inner_batch"]) is int
     assert type(info["rounds"]) is int and type(info["trials_us"]) is dict
     assert nonnegative(info["tune_ms"]) and info["tune_ms"] <= warmup_ms
@@ -384,7 +385,7 @@ def step_route(tables, key, first, a, b, initial, tol):
     tables["step-route"].append([
         *key, first, split["selected"], split["fft8"], info["source"], info["cache_status"],
         info["baseline"], info["selected"], info["chunks"], info["fft8"], info["inner_batch"],
-        info["rounds"], info["tune_ms"], info["max_abs_m"], *warm, *overhead, *after, *step])
+        info["rounds"], info["tune_ms"], int(info["stage_fused"]), info["max_abs_m"], *warm, *overhead, *after, *step])
     return [*warm, *overhead, *after]
 
 

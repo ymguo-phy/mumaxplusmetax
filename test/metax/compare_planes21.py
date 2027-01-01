@@ -135,6 +135,7 @@ def pos(x):
 def check_step(run, mode, z, fp, tol):
     info = run["warm"]
     assert info == run["end"]
+    assert info["stage_fused"] is (run["split"]["selected"] == "fused")
     assert math.isfinite(info["tune_ms"]) and info["tune_ms"] >= 0
     if run["split"]["selected"] != "fused":
         assert mode == "default" and info["source"] == "skip"

@@ -272,3 +272,105 @@ def test_callback_before_first_step(fused_auto):
     assert not list(fused_auto.glob("step21-*.fft"))
     np.testing.assert_allclose(np.asarray(calls)/DT,
                                [0, 1/5, 3/10, 4/5, 8/9, 1, 1], atol=2e-6)
+
+
+STAGE = "MUMAXPLUS_FFT_STAGE"
+
+
+def stage_policy(monkeypatch, enabled):
+    if enabled:
+        monkeypatch.delenv(STAGE, raising=False)
+    else:
+        monkeypatch.setenv(STAGE, "off")
+
+
+def stage_trajectory(monkeypatch, nz, enabled):
+    """Create a fresh executor per policy and sample 16 accepted DP steps."""
+    stage_policy(monkeypatch, enabled)
+    world, m, solver = model(nz)
+    field = m.demag_field
+    initial = field.eval()
+    assert mx._cpp.fft_split_info()["selected"] == "fused"
+    samples = []
+    for n in range(1, 17):
+        info = advance(solver)
+        assert info["stage_fused"] is enabled
+        if n == 1:
+            route = info
+        assert info == route
+        if n in (1, 4, 8, 16):
+            spin = m.magnetization.eval()
+            np.testing.assert_allclose(np.linalg.norm(spin, axis=0), 1, rtol=0, atol=TOL)
+            snapshot = initial, spin, field.eval(), float(m.total_energy())
+            assert all(np.isfinite(v).all() for v in snapshot)
+            samples.append((solver.time, snapshot))
+    return route, samples
+
+
+def agree_trajectory(left, right):
+    for n, (t, x), (u, y) in zip((1, 4, 8, 16), left, right, strict=True):
+        assert t == u
+        np.testing.assert_allclose(t, n*DT, rtol=TOL, atol=0)
+        agree(x, y)
+
+
+@pytest.mark.parametrize("nz,layout", [(8, "legacy"), (8, "auto"), (12, "none"), (16, "none")])
+@pytest.mark.parametrize("chunks", [1, 3, 6])
+def test_forced_volume_stage(monkeypatch, nz, layout, chunks):
+    monkeypatch.setenv(SPLIT, "fused")
+    monkeypatch.setenv(CHUNKS, str(chunks))
+    if nz == 8:
+        monkeypatch.setenv(FFT8, layout)
+    unfused, reference = stage_trajectory(monkeypatch, nz, False)
+    fused, actual = stage_trajectory(monkeypatch, nz, True)
+    for info in (unfused, fused):
+        assert info["source"] == "forced" and info["selected"] == f"{chunks}-{layout}"
+        assert not info["trials_us"]
+    agree_trajectory(actual, reference)
+
+
+def test_auto_volume_stage_cache_isolated(fused_auto, monkeypatch):
+    # Vary only RK stage fusion. Each mode must calibrate once and replay
+    # its own trials even after the other one populated the same directory.
+    cold = {}
+    for enabled in (False, True):
+        info, samples = stage_trajectory(monkeypatch, 8, enabled)
+        assert (info["source"], info["cache_status"]) == ("probe", "saved")
+        assert info["rounds"] == 6 and len(info["trials_us"]) == 6
+        cold[enabled] = info, samples
+    agree_trajectory(cold[True][1], cold[False][1])
+    records = {p: p.read_bytes() for p in fused_auto.glob("step21-*.fft")}
+    assert len(records) == 2
+    for enabled in (False, True):
+        before, reference = cold[enabled]
+        info, samples = stage_trajectory(monkeypatch, 8, enabled)
+        assert (info["source"], info["cache_status"]) == ("disk", "hit")
+        for key in ("trials_us", "selected", "baseline", "stage_fused"):
+            assert info[key] == before[key]
+        agree_trajectory(samples, reference)
+    # Reusing a single executor must also invalidate the previous step
+    # plan on each toggle and restore the matching disk decision.
+    world, m, solver = fused_model()
+    for enabled in (True, False, True):
+        stage_policy(monkeypatch, enabled)
+        info = advance(solver)
+        assert info["source"] == "disk" and info["stage_fused"] is enabled
+        assert info["trials_us"] == cold[enabled][0]["trials_us"]
+    assert records == {p: p.read_bytes() for p in fused_auto.glob("step21-*.fft")}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_volume_stage_profile_defers_search(fused_auto, monkeypatch, enabled):
+    stage_policy(monkeypatch, enabled)
+    world, m, solver = fused_model()
+    mx._cpp.fft_profile_start(6)
+    try:
+        deferred = advance(solver)
+    finally:
+        events = mx._cpp.fft_profile_stop()
+    assert deferred["source"] == "skip" and not deferred["trials_us"]
+    assert len(events) == 6 and all(e["mode"] == "llg" for e in events)
+    assert not list(fused_auto.glob("step21-*.fft"))
+    measured = advance(solver)
+    assert measured["source"] == "probe" and measured["stage_fused"] is enabled
+    assert measured["rounds"] == 6

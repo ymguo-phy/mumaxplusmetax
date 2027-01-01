@@ -36,7 +36,7 @@
 #endif
 #ifdef MUMAXPLUS_V15
 #include "mumaxworld.hpp"
-#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#if defined(MUMAXPLUS_V21) || (defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE)
 #include "butchertableau.hpp"
 #include "rkfusion.hpp"
 
@@ -795,6 +795,39 @@ static __global__ void k_volume_llg(CuField out, const real* __restrict__ src,
   out.setVectorInCell(i, spinops::llgTorque(center, h, alpha, gamma));
 }
 
+#ifdef MUMAXPLUS_V21
+static __global__ void k_volume_step21(CuField out, const real* __restrict__ src,
+                                    VolumeIndex index, int cells, FilmStage20 stage, int n,
+                                    real3 w, real msat, real3 bias, real alpha, real gamma) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  const auto m = stage.spin;
+  const int row = index.row(i), layer = index.layer(i);
+  const int nx = index.width, xy = index.plane;
+  const int j = i + index.rowGap * row + index.planeGap * layer;
+  const real3 center = m.vectorAt(i);
+  const real3 sum = volumeExchangeSum(m, center, i, i-row*nx, i-layer*xy, nx, xy, n, w);
+  real3 h = sum / msat + bias;
+  h.x += src[j];
+  h.y += src[size_t(cells) + j];
+  h.z += src[size_t(2) * cells + j];
+  const real3 d = spinops::llgTorque(center, h, alpha, gamma);
+  if (stage.save)
+    out.setVectorInCell(i, d);
+  real3 v = stage.prior.accumulate(i, stage.initial.vectorAt(i));
+  v.x += RKTerms::product(stage.weight, d.x);
+  v.y += RKTerms::product(stage.weight, d.y);
+  v.z += RKTerms::product(stage.weight, d.z);
+  real norm2 = 0;
+  norm2 += v.x * v.x;
+  norm2 += v.y * v.y;
+  norm2 += v.z * v.z;
+  stage.next.setVectorInCell(i, rsqrt(norm2) * v);
+}
+
+#endif
+
 bool StrayFieldFFTExecutor::tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const {
   if (!fuseFilm_ && !volume_)
     return false;
@@ -802,10 +835,22 @@ bool StrayFieldFFTExecutor::tryUniformExchangeLlg(Field& out, const Ferromagnet*
   return true;
 }
 
-#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#if defined(MUMAXPLUS_V21) || (defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE)
+#ifdef MUMAXPLUS_V21
+#if FP_PRECISION == SINGLE
 bool StrayFieldFFTExecutor::tryFilmStep(const Ferromagnet* magnet,
-                                         const ButcherTableau& tableau, real dt) const {
-  if (!fuseFilm_ || tableau.rkMatrix != ButcherTableau::DormandPrince.rkMatrix)
+                                       const ButcherTableau& tableau, real dt) const {
+  return fuseFilm_ && advanceStatic21(magnet,tableau,dt);
+}
+#endif
+bool StrayFieldFFTExecutor::advanceStatic21(const Ferromagnet* magnet,
+                                           const ButcherTableau& tableau, real dt) const {
+#else
+bool StrayFieldFFTExecutor::tryFilmStep(const Ferromagnet* magnet,
+                                       const ButcherTableau& tableau, real dt) const {
+  if (!fuseFilm_) return false;
+#endif
+  if (tableau.rkMatrix != ButcherTableau::DormandPrince.rkMatrix)
     return false;
   // Fixed Dormand-Prince: row 6 is the accepted solution, no k6 needed.
   // The original state remains immutable until the very last kernel.
@@ -830,7 +875,7 @@ bool StrayFieldFFTExecutor::tryFilmStep(const Ferromagnet* magnet,
     // On the final stage no derivative is stored. k1 is omitted by row 6.
     transform(k[i < 5 ? i : 1], true, magnet, true, &stage);
   }
-  ++fftprofile::filmSteps;
+  if (fuseFilm_) ++fftprofile::filmSteps;
   return true;
 }
 
@@ -875,7 +920,7 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   fftprofile::Call profile(kernel_, llg ? "llg" : add ? "add" : "field", exchange);
 #endif
   if (const Ferromagnet* mag = magnet_->asFM()) {
-#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#if defined(MUMAXPLUS_V21) || (defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE)
     auto m = stage ? stage->spin : mag->magnetization()->field().cu();
 #else
     auto m = mag->magnetization()->field().cu();
@@ -923,7 +968,7 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #ifdef MUMAXPLUS_V21
     // Keep independently measured field plans intact, including during trials.
     const bool selected = exchange && llg && stepPlan21_ &&
-                          fftstep21::Scope::owner == llg;
+                          fftstep21::Scope::active && fftstep21::Scope::active->owner == llg;
     const auto& plan = selected ? stepPlan21_ : split_;
     plan->run(storage.get(), spectrum_, reinterpret_cast<const VolumePair*>(tensor_),
               &profile, selected ? stepLayout21_ : -1);
@@ -1011,6 +1056,15 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
       const real wy = twiceA * (1 / (c.y * c.y));
       if (volume_) {
         const real wz = twiceA * (1 / (c.z * c.z));
+#ifdef MUMAXPLUS_V21
+        if (stage) {
+          cudaLaunch(n, k_volume_step21, out.cu(), result, volumeIndex(out.grid().size(), shape, false),
+                     cells, *stage, n, real3{wx, wy, wz}, llg->msat.getUniformValue(),
+                     llg->mumaxWorld()->biasMagneticField, llg->alpha.getUniformValue(),
+                     llg->gamma.getUniformValue());
+          return;
+        }
+#endif
         cudaLaunch(n, k_volume_llg, out.cu(), result, volumeIndex(out.grid().size(), shape, false),
                    cells, m, n, real3{wx, wy, wz}, llg->msat.getUniformValue(),
                    llg->mumaxWorld()->biasMagneticField, llg->alpha.getUniformValue(),

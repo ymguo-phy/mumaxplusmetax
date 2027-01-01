@@ -88,6 +88,7 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
     out["chunks"] = info.chunks;
     out["inner_batch"] = info.innerBatch;
     out["rounds"] = info.rounds;
+    out["stage_fused"] = info.stageFused;
     out["tune_ms"] = info.tuneMs;
     out["cache_status"] = info.cacheStatus;
     out["max_abs_m"] = info.maxAbsM;

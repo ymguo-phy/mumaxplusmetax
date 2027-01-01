@@ -2,7 +2,7 @@
 
 #ifdef MUMAXPLUS_V21
 #include "fftstepscope21.hpp"
-thread_local const void* fftstep21::Scope::owner = nullptr;
+thread_local fftstep21::Scope* fftstep21::Scope::active = nullptr;
 #endif
 
 #include <cmath>
@@ -137,6 +137,13 @@ void RungeKuttaStepper::step() {
         solver_->setTime(time);
       });
     }
+  }
+  // A static volume can consume the accepted row directly. Probes use
+  // the same update, including all six convolutions and normalizations.
+  const auto& advance = fftstep21::Scope::active->advance;
+  if (advance && advance(butcher_,solver_->timestep())) {
+    solver_->setTime(solver_->time()+solver_->timestep());
+    return;
   }
 #endif
   const auto initialEvaluations = solver_->parameterEvaluations_;

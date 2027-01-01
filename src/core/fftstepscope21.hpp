@@ -1,4 +1,8 @@
 #pragma once
+#include <functional>
+#include "datatypes.hpp"
+
+class ButcherTableau;
 
 // Scope the optional convolution override to one qualified outer RK step.
 // Recursive calibration steps inherit the owner. Other steps, standalone
@@ -6,14 +10,16 @@
 namespace fftstep21 {
 void clear();
 struct Scope {
-  static thread_local const void* owner;
-  const void* previous;
-  explicit Scope(bool probe) : previous(owner) {
+  static thread_local Scope* active;
+  const void* owner = nullptr;
+  std::function<bool(const ButcherTableau&,real)> advance;
+  Scope* previous;
+  explicit Scope(bool probe) : previous(active) {
     if (!probe) {
-      owner = nullptr;
+      active = this;
       clear();
     }
   }
-  ~Scope() { owner = previous; }
+  ~Scope() { active = previous; }
 };
 }  // namespace fftstep21

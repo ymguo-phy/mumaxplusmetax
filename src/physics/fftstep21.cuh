@@ -11,7 +11,19 @@ void StrayFieldFFTExecutor::prepareStep21(
     fftstep21::clear();
     return;
   }
-  fftstep21::Scope::owner = magnet;
+  auto* scope = fftstep21::Scope::active;
+  scope->owner = magnet;
+  const char* value = std::getenv("MUMAXPLUS_FFT_STAGE");
+  const bool fusedStage = volume_ && !(value && std::string(value) == "off");
+  if (fusedStage)
+    scope->advance = [this,magnet](const ButcherTableau& b, real dt) {
+      return advanceStatic21(magnet,b,dt);
+    };
+  if (stepInfo21_ && stepInfo21_->stageFused != fusedStage) {
+    stepInfo21_.reset();
+    stepPlan21_.reset();
+    stepLayout21_ = -1;
+  }
   if (stepInfo21_) {
     fftstep21::publish(stepInfo21_);
     return;
@@ -24,6 +36,7 @@ void StrayFieldFFTExecutor::prepareStep21(
     return std::to_string(chunks) + (s.z == 8 ? (legacy ? "-legacy" : "-auto") : "-none");
   };
   auto finish = [&](const std::string& source, const std::string& name) {
+    info.stageFused = fusedStage;
     info.source = source;
     info.selected = name;
     info.fft8 = name.substr(2);
@@ -67,7 +80,8 @@ void StrayFieldFFTExecutor::prepareStep21(
   auto key = stepKey21_;
   if (!key.empty()) {
     const char* volume = std::getenv("MUMAXPLUS_VOLUME_RK");
-    key += "|step21.1|fixed-dp|volume=" + std::string(volume ? volume : "1");
+    key += fusedStage ? "|stage=on" : "|stage=off";
+    key += "|step21.2|fixed-dp|volume=" + std::string(volume ? volume : "1");
   }
   const char* refresh = std::getenv("MUMAXPLUS_FFT_RECHECK");
   const std::string policy = refresh ? refresh : "auto";
