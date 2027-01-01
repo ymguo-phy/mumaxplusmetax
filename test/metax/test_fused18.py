@@ -9,7 +9,7 @@ import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V18", "V19", "V20"), reason="V18 outer-axis FFT")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V18", "V19", "V20", "V21"), reason="V18 outer-axis FFT")
 SPLIT = "MUMAXPLUS_FFT_SPLIT"
 THICKNESSES = (8, 12, 16)
 DOUBLE = mx.FP_PRECISION == "DOUBLE"
@@ -53,7 +53,7 @@ def chosen(shape, mode):
     row = mx._cpp.fft_split_info()
     assert row["requested"] == mode
     assert row["shared_workspace"] == (row["inner_workspace_bytes"] > 0)
-    if mode == "native" or (not DOUBLE and mx.GPU_VARIANT not in ("V19", "V20")):
+    if mode == "native" or (not DOUBLE and mx.GPU_VARIANT not in ("V19", "V20", "V21")):
         assert not row["shared_workspace"] and row["inner_workspace_bytes"] == 0
     assert tuple(row["fft_xyz"]) == tuple(2*n if n > 3 else 2*n-1 for n in shape)
     if mode == "fused":
@@ -139,7 +139,7 @@ def test_fused_plan_lifetime(monkeypatch, nz):
     refs = [create("native", i)[3] for i in range(2)]
     assert not np.allclose(*refs)
     first, second = (create("fused", i) for i in range(2))
-    assert mx._cpp.fft_split_info()["reused"] == (DOUBLE or mx.GPU_VARIANT in ("V19", "V20"))
+    assert mx._cpp.fft_split_info()["reused"] == (DOUBLE or mx.GPU_VARIANT in ("V19", "V20", "V21"))
     close(first[3], refs[0])
     close(second[3], refs[1])
     for _ in range(2):

@@ -386,6 +386,10 @@ static T* allocateSpectrum(size_t count) {
 #endif
 #ifdef MUMAXPLUS_V17
 #include "fftsplit17.cuh"
+#ifdef MUMAXPLUS_V21
+#include "fftstepscope21.hpp"
+#include "fftstep21.cuh"
+#endif
 #endif
 
 #ifdef MUMAXPLUS_V11
@@ -438,6 +442,11 @@ class DeferredFFT final : public StrayFieldExecutor {
     return planned().tryFinishLlg(out, magnet);
   }
 #ifdef MUMAXPLUS_V15
+#ifdef MUMAXPLUS_V21
+  void prepareStep21(const Ferromagnet* m, const std::function<void()>& step) const override {
+    planned().prepareStep21(m, step);
+  }
+#endif
   bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const override {
     return planned().tryUniformExchangeLlg(out, magnet);
   }
@@ -565,6 +574,20 @@ StrayFieldFFTExecutor::StrayFieldFFTExecutor(const Magnet* magnet,
       if (planPair_) guard = std::unique_lock<std::mutex>(planPair_->submit);
       split_ = fftsplit17::select(s, size, supported, forwardPlan, backwardPlan,
                                  spectrum_, tensor_, planPair_.get(), storageReals_);
+#ifdef MUMAXPLUS_V21
+      const auto& splitInfo = fftsplit17::latest;
+      forced21_ = splitInfo.requested != "auto";
+      if (!forced21_ && split_ && split_->fused) {
+        // Snapshot the policy that built the field plans, even if the
+        // process changes its environment between the field and first step.
+        const char* layout = std::getenv("MUMAXPLUS_FFT8");
+        fixedEight21_ = layout && std::string(layout) == "legacy";
+        blocked21_ = s.z == 8 && !fixedEight21_ && splitInfo.fft8Trials.size() != 2;
+        stepDirectory21_ = fftroute19::directory();
+        if (!stepDirectory21_.empty()) stepKey21_ = fftroute19::key(s,size);
+      }
+      fftstep21::clear();
+#endif
 #endif
       return;
     }
@@ -699,6 +722,9 @@ void StrayFieldFFTExecutor::releaseResources() noexcept {
 #endif
 #ifdef MUMAXPLUS_V18
   // Inner plans may refer to the native pair's area.
+#ifdef MUMAXPLUS_V21
+  stepPlan21_.reset();
+#endif
   split_.reset();
 #endif
 #ifdef MUMAXPLUS_V16
@@ -894,7 +920,16 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
 #endif
 #ifdef MUMAXPLUS_V17
   if (split_) {
+#ifdef MUMAXPLUS_V21
+    // Keep independently measured field plans intact, including during trials.
+    const bool selected = exchange && llg && stepPlan21_ &&
+                          fftstep21::Scope::owner == llg;
+    const auto& plan = selected ? stepPlan21_ : split_;
+    plan->run(storage.get(), spectrum_, reinterpret_cast<const VolumePair*>(tensor_),
+              &profile, selected ? stepLayout21_ : -1);
+#else
     split_->run(storage.get(), spectrum_, reinterpret_cast<const VolumePair*>(tensor_), &profile);
+#endif
   } else {
 #endif
   checkCufftResult(fftExec(forwardPlan, storage.get(), spectrum_));

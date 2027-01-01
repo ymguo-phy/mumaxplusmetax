@@ -6,7 +6,7 @@ import pytest
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V15", "V16", "V17", "V18", "V19", "V20"), reason="V15 FFT profiling")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V15", "V16", "V17", "V18", "V19", "V20", "V21"), reason="V15 FFT profiling")
 STAGES = ("pad_us", "forward_us", "tensor_us", "inverse_us", "crop_us")
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 DT = 1e-14

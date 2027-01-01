@@ -139,6 +139,12 @@ bool StrayField::tryFinishLlg(Field& out, const Ferromagnet* magnet) const {
 #endif
 
 #ifdef MUMAXPLUS_V15
+#ifdef MUMAXPLUS_V21
+void StrayField::prepareStep21(const Ferromagnet* magnet, const std::function<void()>& step) const {
+  if (magnet_ == magnet && system_ == magnet->system())
+    executor_->prepareStep21(magnet, step);
+}
+#endif
 bool StrayField::tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const {
   return magnet_ == magnet && system_ == magnet->system() &&
          out.system() == system_ && out.ncomp() == 3 &&

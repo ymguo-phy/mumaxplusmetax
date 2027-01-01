@@ -5,7 +5,7 @@ import pytest
 import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V13", "V14", "V15", "V16", "V17", "V18", "V19", "V20"), reason="V13 tuning")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V13", "V14", "V15", "V16", "V17", "V18", "V19", "V20", "V21"), reason="V13 tuning")
 SIZE = (513, 257, 1)
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 BASE = (1050, 540) if mx.GPU_BACKEND == "METAX" else (1026, 514)
@@ -15,7 +15,7 @@ BASE = (1050, 540) if mx.GPU_BACKEND == "METAX" else (1026, 514)
 def reset_options(monkeypatch):
     for key in ("PADDING", "RANK", "TENSOR", "TUNE"):
         monkeypatch.delenv("MUMAXPLUS_FFT_" + key, raising=False)
-    if mx.GPU_VARIANT in ("V14", "V15", "V16", "V17", "V18", "V19", "V20"):
+    if mx.GPU_VARIANT in ("V14", "V15", "V16", "V17", "V18", "V19", "V20", "V21"):
         # Reproduce V13's in-process, full-budget probe and 3% threshold.
         monkeypatch.setenv("MUMAXPLUS_FFT_TUNE", "full")
         monkeypatch.setenv("MUMAXPLUS_FFT_CACHE", "off")

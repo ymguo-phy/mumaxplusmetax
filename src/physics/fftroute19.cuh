@@ -27,7 +27,9 @@ inline std::string key(int3 physical, int3 padded) {
   if (id.empty()) return {};
   const char* plan = std::getenv("MUMAXPLUS_FFT_PLAN");
   const char* fft8 = std::getenv("MUMAXPLUS_FFT8");
-#ifdef MUMAXPLUS_V20
+#ifdef MUMAXPLUS_V21
+  id = "split21.1|" + id + "x" + std::to_string(physical.z) +
+#elif defined(MUMAXPLUS_V20)
   id = "split20.1|" + id + "x" + std::to_string(physical.z) +
 #else
   id = "split19.1|" + id + "x" + std::to_string(physical.z) +
@@ -46,7 +48,9 @@ inline std::string key(int3 physical, int3 padded) {
 namespace fs = std::filesystem;
 namespace {
 fs::path target(const std::string& dir, const std::string& key) {
-#ifdef MUMAXPLUS_V20
+#ifdef MUMAXPLUS_V21
+  return fs::u8path(dir) / ("route21-" + fftcache::checksum(key) + ".fft");
+#elif defined(MUMAXPLUS_V20)
   return fs::u8path(dir) / ("route20-" + fftcache::checksum(key) + ".fft");
 #else
   return fs::u8path(dir) / ("route19-" + fftcache::checksum(key) + ".fft");
@@ -80,7 +84,8 @@ bool valid(const Info& row) {
       return false;
     for (const auto& t : measured)
       if (!fftcache::validTime(t.second / 1000.0)) return false;
-    const std::string layout = both && measured.at("auto") < measured.at("legacy")
+    const std::string layout = both && measured.at("auto") <
+        fftsplit17::layoutBound(measured.at("legacy"))
                                    ? "auto" : "legacy";
     if (trials.at("fused") != measured.at(layout) ||
         (row.selected == "fused" && row.fft8 != layout)) return false;

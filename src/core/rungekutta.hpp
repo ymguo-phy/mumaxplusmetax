@@ -19,6 +19,9 @@ class RungeKuttaStepper : public Stepper {
 
  private:
   ButcherTableau butcher_;
+#ifdef MUMAXPLUS_V21
+  bool probingFFT_ = false;
+#endif
   class RungeKuttaStageExecutor;
 };
 

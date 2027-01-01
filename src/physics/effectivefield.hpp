@@ -4,6 +4,10 @@
 
 class Ferromagnet;
 class Field;
+#ifdef MUMAXPLUS_V21
+#include <functional>
+void prepareVolumeStep21(const Ferromagnet*, const std::function<void()>&);
+#endif
 
 #if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
 class ButcherTableau;

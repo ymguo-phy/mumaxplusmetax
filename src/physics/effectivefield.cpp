@@ -13,7 +13,7 @@
 #include "local_dmi.hpp"
 #include "magnetoelasticfield.hpp"
 #include "zeeman.hpp"
-#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#if defined(MUMAXPLUS_V21) || (defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE)
 #include "stt.hpp"
 #include "thermalnoise.hpp"
 #include "volumeoptions.hpp"
@@ -148,6 +148,14 @@ bool tryFilmStep20(const Ferromagnet* magnet, const ButcherTableau& tableau, rea
       !canFuseUniformLlg(magnet))
     return false;
   return magnet->getStrayField(magnet)->tryFilmStep(magnet, tableau, dt);
+}
+#endif
+
+#ifdef MUMAXPLUS_V21
+void prepareVolumeStep21(const Ferromagnet* magnet, const std::function<void()>& step) {
+  if (fuseLlgEnabled() && thermalNoiseAssuredZero(magnet) &&
+      spinTransferTorqueAssuredZero(magnet) && canFuseUniformLlg(magnet))
+    magnet->getStrayField(magnet)->prepareStep21(magnet, step);
 }
 #endif
 

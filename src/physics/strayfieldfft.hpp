@@ -1,6 +1,9 @@
 #pragma once
 
 #include "mumax_fft.hpp"
+#ifdef MUMAXPLUS_V21
+#include "fftstep21.hpp"
+#endif
 #ifdef MUMAXPLUS_V17
 #include "fftsplit17.hpp"
 #endif
@@ -43,6 +46,9 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
 #ifdef MUMAXPLUS_V13
   bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const override;
 #ifdef MUMAXPLUS_V15
+#ifdef MUMAXPLUS_V21
+  void prepareStep21(const Ferromagnet*, const std::function<void()>&) const override;
+#endif
   bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const override;
 #if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
   bool tryFilmStep(const Ferromagnet*, const ButcherTableau&, real) const override;
@@ -121,6 +127,13 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
 #ifdef MUMAXPLUS_V17
   std::shared_ptr<fftsplit17::Plan> split_;
   size_t storageReals_ = 0;
+#ifdef MUMAXPLUS_V21
+  mutable std::shared_ptr<fftstep21::Info> stepInfo21_;
+  mutable std::shared_ptr<fftsplit17::Plan> stepPlan21_;
+  mutable int stepLayout21_ = -1;
+  bool forced21_ = false, fixedEight21_ = false, blocked21_ = false;
+  std::string stepDirectory21_, stepKey21_;
+#endif
 #endif
   cufftHandle forwardPlan{};
   cufftHandle backwardPlan{};

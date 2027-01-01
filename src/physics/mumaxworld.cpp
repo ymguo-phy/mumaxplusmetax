@@ -9,7 +9,7 @@
 #include "datatypes.hpp"
 #include "dynamicequation.hpp"
 #include "elastodynamics.hpp"
-#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#if defined(MUMAXPLUS_V21) || (defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE)
 #include "effectivefield.hpp"
 #endif
 #include "ferromagnet.hpp"
@@ -168,9 +168,20 @@ void MumaxWorld::resetTimeSolverEquations(FM_Field torque) const {
     DynamicEquation eq(
         magnet->magnetization(), std::shared_ptr<FieldQuantity>(torque(magnet).clone()),
         std::shared_ptr<FieldQuantity>(thermalNoiseQuantity(magnet).clone()));
-#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#if defined(MUMAXPLUS_V21) || (defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE)
     const auto standard = torque.target<decltype(&torqueQuantity)>();
     if (standard && *standard == &torqueQuantity) {
+#ifdef MUMAXPLUS_V21
+      const auto size = magnet->grid().size();
+      if (size.z == 8 || size.z == 12 || size.z == 16) {
+        eq.prepareFFT = [magnet, x = eq.x, rhs = eq.rhs, noise = eq.noiseTerm](
+            const DynamicEquation& active, const std::function<void()>& step) {
+          if (active.x == x && active.rhs == rhs && active.noiseTerm == noise)
+            prepareVolumeStep21(magnet, step);
+        };
+      }
+#endif
+#if FP_PRECISION == SINGLE
       eq.tryFilmStep = [magnet, x = eq.x, rhs = eq.rhs, noise = eq.noiseTerm](
                            const DynamicEquation& active,
                            const ButcherTableau& tableau, real dt) {
@@ -179,6 +190,7 @@ void MumaxWorld::resetTimeSolverEquations(FM_Field torque) const {
           return false;
         return tryFilmStep20(magnet, tableau, dt);
       };
+#endif
     }
 #endif
     equations.push_back(eq);

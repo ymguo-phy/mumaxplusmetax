@@ -9,7 +9,7 @@ import pytest
 
 import mumaxplus as mx
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V20", reason="V20 FFT route refresh")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V20", "V21"), reason="V20 FFT route refresh")
 CACHE = "MUMAXPLUS_FFT_CACHE"
 RECHECK = "MUMAXPLUS_FFT_RECHECK"
 LAYOUT = "MUMAXPLUS_FFT8"
@@ -41,7 +41,7 @@ def evaluate(shape=EIGHT):
 
 
 def disk():
-    p, = Path(os.environ[CACHE]).glob("route20-*.fft")
+    p, = Path(os.environ[CACHE]).glob(f"route{mx.GPU_VARIANT[1:]}-*.fft")
     assert 0 < p.stat().st_size <= 8192
     assert not list(p.parent.glob("*.tmp"))
     return p
@@ -68,7 +68,7 @@ def contents(path):
     raw = path.read_bytes()
     rows = raw.split(b"\n", 1)[1].splitlines(keepends=True)
     assert checked(rows) == raw
-    assert rows[0].startswith(b"split20.1|")
+    assert rows[0].startswith(f"split{mx.GPU_VARIANT[1:]}.1|".encode())
     return rows
 
 
@@ -110,7 +110,8 @@ def test_balanced_probe(monkeypatch, tmp_path, shape, layout):
         assert set(trials) == ({"legacy", "auto"} if layout == "auto" else {"legacy"})
         assert all(math.isfinite(t) and t > 0 for t in trials.values())
         assert first["fft8_rounds"] in ((6, 10) if layout == "auto" else (0,))
-        best = "auto" if trials.get("auto", math.inf) < trials["legacy"] else "legacy"
+        gate = 0.98 if mx.GPU_VARIANT == "V21" and mx.FP_PRECISION == "SINGLE" else 1.0
+        best = "auto" if trials.get("auto", math.inf) < gate * trials["legacy"] else "legacy"
         assert first["trials_us"]["fused"] == trials[best]
         assert first["fft8"] == (best if first["selected"] == "fused" else "none")
     else:

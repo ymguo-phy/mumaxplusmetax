@@ -1,4 +1,7 @@
 #pragma once
+#ifdef MUMAXPLUS_V21
+#include <functional>
+#endif
 
 #include <memory>
 #include <string>
@@ -69,6 +72,9 @@ class StrayFieldExecutor {
 #endif
 #ifdef MUMAXPLUS_V15
   // Unlike tryFinishLlg, the destination has no partial field yet.
+#ifdef MUMAXPLUS_V21
+  virtual void prepareStep21(const Ferromagnet*, const std::function<void()>&) const {}
+#endif
   virtual bool tryUniformExchangeLlg(Field&, const Ferromagnet*) const { return false; }
 #endif
 
@@ -185,6 +191,9 @@ class StrayField : public FieldQuantity {
   bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const;
 #endif
 #ifdef MUMAXPLUS_V15
+#ifdef MUMAXPLUS_V21
+  void prepareStep21(const Ferromagnet*, const std::function<void()>&) const;
+#endif
   bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const;
 #if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
   bool tryFilmStep(const Ferromagnet*, const ButcherTableau&, real) const;

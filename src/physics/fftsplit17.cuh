@@ -144,13 +144,25 @@ struct Plan {
   Handle forward, backward, outer;
   const bool volume, tiled, fused;
   const int length, plane, bins, n, cells;
+#ifdef MUMAXPLUS_V21
+  const int chunks21;
+#endif
   const int parts, innerBatch, outerBatch;
 
+#ifdef MUMAXPLUS_V21
+  Plan(const std::string& mode, int3 p, int chunks = 1)
+#else
   Plan(const std::string& mode, int3 p)
+#endif
       : volume(p.z > 1), tiled(mode == "tiled"), fused(mode == "fused"),
         length(volume ? p.z : p.y), plane(p.x * (volume ? p.y : 1)),
         bins((p.x/2 + 1) * (volume ? p.y : 1)),
+#ifdef MUMAXPLUS_V21
+        n(length*bins), cells(length*plane/2), chunks21(fused ? chunks : 1),
+        parts(tiled || fused ? chunks21 : 3),
+#else
         n(length*bins), cells(length*plane/2), parts(tiled || fused ? 1 : 3),
+#endif
         innerBatch(3*length/2/parts), outerBatch(fused ? 0 : 3*bins/parts) {}
 
 #ifdef MUMAXPLUS_V18
@@ -187,15 +199,30 @@ struct Plan {
   size_t reals() const { return size_t(3) * (tiled ? 2*n : cells); }
 
   void run(real* data, complex* spectrum, const VolumePair* matrix,
+#ifdef MUMAXPLUS_V21
+           fftprofile::Call* profile = nullptr, int layout21 = -1) const {
+    // The outer kernel sees one contiguous stack of 3*z occupied planes
+    // even when several smaller forward/inverse calls fill that stack.
+    // Strided plans keep their original padded component distance.
+    const int realStep = fused ? innerBatch * plane : cells;
+    const int freqStep = fused ? innerBatch * bins : n;
+    const bool useLegacy = layout21 < 0 ? legacy8 : layout21 != 0;
+#else
            fftprofile::Call* profile = nullptr) const {
+#endif
     auto checked = [profile](cufftResult rc) {
       if (!profile && rc != CUFFT_SUCCESS) throw Rejected{};
       checkCufftResult(rc);
     };
+#ifdef MUMAXPLUS_V21
+    for (int c = 0; c < parts; ++c)
+      checked(fftExec(forward.value, data + c*realStep, spectrum + c*freqStep));
+#else
     // Strided plans keep each component in its native spectrum locations.
     // Tiled and fused paths concatenate all occupied planes into one batch.
     for (int c = 0; c < parts; ++c)
       checked(fftExec(forward.value, data + c*cells, spectrum + c*n));
+#endif
     complex* work = spectrum;
     if (tiled) {
       work = reinterpret_cast<complex*>(data);  // real input no longer live
@@ -214,7 +241,10 @@ struct Plan {
       else if (length == 32) fused32(work, matrix, bins);
       else
 #endif
-#ifdef MUMAXPLUS_V19
+#ifdef MUMAXPLUS_V21
+      if (!useLegacy) fusedEight19(work, matrix, bins);
+      else
+#elif defined(MUMAXPLUS_V19)
       if (!legacy8) fusedEight19(work, matrix, bins);
       else
 #endif
@@ -227,8 +257,13 @@ struct Plan {
         checked(exec(outer.value, work+c*n, work+c*n, 1));
     if (tiled)
       transpose(spectrum, work, length, bins, bins, length/2, 3);
+#ifdef MUMAXPLUS_V21
+    for (int c = 0; c < parts; ++c)
+      checked(ifftExec(backward.value, spectrum + c*freqStep, data + c*realStep));
+#else
     for (int c = 0; c < parts; ++c)
       checked(ifftExec(backward.value, spectrum + c*n, data + c*cells));
+#endif
   }
 };
 
@@ -278,6 +313,32 @@ std::shared_ptr<Plan> make(const std::string& mode, int3 p, fftplan16::Pair* pai
   skipRejectedPlan();
   return {};
 }
+
+#ifdef MUMAXPLUS_V21
+// p is the padded FFT grid. Only the fused kernels support changing the
+// batch size without changing the outer transform or tensor layout.
+std::shared_ptr<Plan> makeChunk21(int3 p, fftplan16::Pair* pair, int chunks) {
+  if ((chunks != 1 && chunks != 3 && chunks != 6) ||
+      p.x < 8 || p.x > 4096 || p.y < 8 || p.y > 2048 || (p.x & 1) || (p.y & 1) ||
+      (p.z != 16 && p.z != 24 && p.z != 32) || size_t(p.x)*p.y*p.z > 8u*262144)
+    return {};
+  if (chunks == 1) return make("fused", p, pair);
+
+  // Retain the original plan until the candidate has passed validation.
+  // Never replace another live model's handles in the shared plan pool.
+  auto plan = std::make_shared<Plan>("fused", p, chunks);
+  if (pair && pair->manual) {
+    if (plan->init(p, pair)) return plan;
+    plan.reset();
+    skipRejectedPlan();
+    plan = std::make_shared<Plan>("fused", p, chunks);
+  }
+  if (plan->init(p)) return plan;
+  plan.reset();
+  skipRejectedPlan();
+  return {};
+}
+#endif
 
 // Timing includes compact/full input writes. Scratch is released after this
 // search; no candidate owns a second copy of the tensor during steady state.
@@ -368,8 +429,22 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
   const std::string eight = override8 ? override8 : "auto";
   if (eight != "auto" && eight != "legacy")
     throw std::invalid_argument("MUMAXPLUS_FFT8 must be auto or legacy");
+#ifdef MUMAXPLUS_V21
+  int chunks = 1;
+  if (const char* val = std::getenv("MUMAXPLUS_FFT_CHUNKS")) {
+    const std::string request(val);
+    if (request == "3" || request == "6") chunks = request[0]-'0';
+    else if (request != "1") throw std::invalid_argument("MUMAXPLUS_FFT_CHUNKS must be 1, 3 or 6");
+    if (mode != "fused" && chunks != 1)
+      throw std::invalid_argument("MUMAXPLUS_FFT_CHUNKS requires MUMAXPLUS_FFT_SPLIT=fused");
+  }
+#endif
   auto slot = [&](const std::string& name) {
-    return name == "fused" && s.z == 8 && info.fft8 == "legacy" ? "fused-old" : name;
+    std::string id = name == "fused" && s.z == 8 && info.fft8 == "legacy" ? "fused-old" : name;
+#ifdef MUMAXPLUS_V21
+    if (chunks != 1) id += "-" + std::to_string(chunks);
+#endif
+    return id;
   };
 #else
   auto slot = [](const std::string& name) { return name; };
@@ -382,7 +457,11 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
         return cached;
       }
     }
+#ifdef MUMAXPLUS_V21
+    auto plan = chunks == 1 ? make(name,p,pair) : makeChunk21(p,pair,chunks);
+#else
     auto plan = make(name, p, pair);
+#endif
 #ifdef MUMAXPLUS_V19
     if (plan) plan->legacy8 = info.fft8 == "legacy";
 #endif
@@ -619,7 +698,7 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
           info.fft8Trials[info.fft8] = result.first;
           if (first && second) {
             info.fft8Trials["auto"] = result.second;
-            if (result.second < result.first) {
+            if (result.second < layoutBound(result.first)) {
               info.fft8 = "auto";
               info.trials[name] = result.second;
             }

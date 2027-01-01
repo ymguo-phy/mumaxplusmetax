@@ -28,6 +28,10 @@ class DynamicEquation {
   std::function<bool(const DynamicEquation&, const ButcherTableau&, real)> tryFilmStep;
 #endif
 
+#ifdef MUMAXPLUS_V21
+  std::function<void(const DynamicEquation&, const std::function<void()>&)> prepareFFT;
+#endif
+
   int ncomp() const;
   Grid grid() const;
   std::shared_ptr<const System> system() const;

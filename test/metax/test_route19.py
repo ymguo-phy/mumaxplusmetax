@@ -14,9 +14,9 @@ if __name__ == "__main__":
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V19", "V20"), reason="V19 FFT route cache")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V19", "V20", "V21"), reason="V19 FFT route cache")
 CACHE = "MUMAXPLUS_FFT_CACHE"
-ROUTE_FILES = "route20-*.fft" if mx.GPU_VARIANT == "V20" else "route19-*.fft"
+ROUTE_FILES = f"route{mx.GPU_VARIANT[1:]}-*.fft"
 SHAPE = (96, 48, 12)
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 

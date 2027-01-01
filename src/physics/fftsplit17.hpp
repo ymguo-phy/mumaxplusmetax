@@ -1,11 +1,23 @@
 #pragma once
 
+#ifdef MUMAXPLUS_V21
+#include "datatypes.hpp"
+#endif
 #include <array>
 #include <map>
 #include <string>
 
 namespace fftsplit17 {
 struct Plan;
+#ifdef MUMAXPLUS_V20
+inline double layoutBound(double legacy) {
+#if defined(MUMAXPLUS_V21) && FP_PRECISION == SINGLE
+  return 0.98 * legacy;
+#else
+  return legacy;
+#endif
+}
+#endif
 struct Info {
   std::string requested = "auto", selected = "native", source = "skip";
   std::array<int,3> xyz{};

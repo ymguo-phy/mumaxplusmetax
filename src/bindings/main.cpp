@@ -1,6 +1,9 @@
 #include "wrappers.hpp"
 #ifdef MUMAXPLUS_V17
 #include "fftsplit17.hpp"
+#ifdef MUMAXPLUS_V21
+#include "fftstep21.hpp"
+#endif
 #endif
 #ifdef MUMAXPLUS_V16
 #include <pybind11/stl.h>
@@ -74,6 +77,24 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
 #ifdef MUMAXPLUS_V13
 #ifdef MUMAXPLUS_V16
 #ifdef MUMAXPLUS_V17
+#ifdef MUMAXPLUS_V21
+  m.def("fft_step_info", []() {
+    const auto info = fftstep21::last();
+    py::dict out;
+    out["source"] = info.source;
+    out["selected"] = info.selected;
+    out["baseline"] = info.baseline;
+    out["fft8"] = info.fft8;
+    out["chunks"] = info.chunks;
+    out["inner_batch"] = info.innerBatch;
+    out["rounds"] = info.rounds;
+    out["tune_ms"] = info.tuneMs;
+    out["cache_status"] = info.cacheStatus;
+    out["max_abs_m"] = info.maxAbsM;
+    out["trials_us"] = info.trials;
+    return out;
+  }, "Last fixed-step volume FFT selection on this thread. Disk trials are historical.");
+#endif
   m.def("fft_split_info", []() {
     const auto i = fftsplit17::last();
     py::dict out;

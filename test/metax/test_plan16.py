@@ -8,7 +8,7 @@ import pytest
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V16", "V17", "V18", "V19", "V20"), reason="V16 FFT plans")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V16", "V17", "V18", "V19", "V20", "V21"), reason="V16 FFT plans")
 PLAN = "MUMAXPLUS_FFT_PLAN"
 DOUBLE = mx.FP_PRECISION == "DOUBLE"
 TOL = 1e-11 if DOUBLE else 2e-5
@@ -72,7 +72,7 @@ def test_live_pair(monkeypatch, shape, mode):
     one = info()
     check(field(second), refs[1])
     two = info()
-    if (DOUBLE or mx.GPU_VARIANT in ("V19", "V20")) and mode != "off":
+    if (DOUBLE or mx.GPU_VARIANT in ("V19", "V20", "V21")) and mode != "off":
         nx, ny, nz = first[2].kernel.shape[-3:][::-1]
         spectrum = 3*(nx//2+1)*ny*nz*(16 if DOUBLE else 8)
         assert two["created"] == one["created"] == base["created"] + 1
@@ -119,7 +119,7 @@ def test_distinct_layouts_and_policies(monkeypatch):
     check(field(c), expected)
     check(field(a), expected)
     end = info()
-    assert end["live"] - start["live"] == (3 if DOUBLE or mx.GPU_VARIANT in ("V19", "V20") else 0)
+    assert end["live"] - start["live"] == (3 if DOUBLE or mx.GPU_VARIANT in ("V19", "V20", "V21") else 0)
     assert end["hits"] == start["hits"]
 
 

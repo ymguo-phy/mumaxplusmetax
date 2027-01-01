@@ -1,5 +1,10 @@
 #include "rungekutta.hpp"
 
+#ifdef MUMAXPLUS_V21
+#include "fftstepscope21.hpp"
+thread_local const void* fftstep21::Scope::owner = nullptr;
+#endif
+
 #include <cmath>
 #include <vector>
 
@@ -86,6 +91,9 @@ int RungeKuttaStepper::nStages() const {
 }
 
 void RungeKuttaStepper::step() {
+#ifdef MUMAXPLUS_V21
+  fftstep21::Scope stepScope(probingFFT_);
+#endif
   // If there are no equations to solve, advance time and return early
   if (solver_->equations().empty()) {
     solver_->setTime(solver_->time() + solver_->timestep());
@@ -103,6 +111,31 @@ void RungeKuttaStepper::step() {
     if (eq.tryFilmStep && eq.tryFilmStep(eq, butcher_, dt)) {
       solver_->setTime(solver_->time() + dt);
       return;
+    }
+  }
+#endif
+#ifdef MUMAXPLUS_V21
+  // The probe invokes this exact stepper, including all six field updates.
+  // Only built-in static magnetic equations supply the preparation hook.
+  if (!probingFFT_ && nStages() == 7 && !solver_->hasAdaptiveTimeStep() &&
+      solver_->getRungeKuttaMethod() == RKmethod::DORMAND_PRINCE &&
+      solver_->equations().size() == 1 && solver_->timestep() > 0 &&
+      std::isfinite(solver_->timestep())) {
+    const auto& eq = solver_->equations().front();
+    if (eq.prepareFFT) {
+      eq.prepareFFT(eq, [this]() {
+        const auto time = solver_->time();
+        probingFFT_ = true;
+        try {
+          step();
+        } catch (...) {
+          probingFFT_ = false;
+          solver_->setTime(time);
+          throw;
+        }
+        probingFFT_ = false;
+        solver_->setTime(time);
+      });
     }
   }
 #endif

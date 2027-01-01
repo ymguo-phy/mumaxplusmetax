@@ -5,7 +5,7 @@ import pytest
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V20", reason="V20 film step")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V20", "V21"), reason="V20 film step")
 SINGLE = mx.FP_PRECISION == "SINGLE"
 OPTION = "MUMAXPLUS_FILM_RK"
 DT = 1e-14
