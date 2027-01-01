@@ -3,6 +3,14 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V20 film steps, layout timing and cache rechecks
+
+- Kept [V19](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.19-frozen) at `b212ab4`. Tested both build variants from `2024a22`.
+- Integrated the six fixed Dormand–Prince stage updates with the single-precision film torque kernel. Checked eligibility on every step and preserved method and tableau on failed adaptive setup.
+- Balanced the order of eight-layer probes, repeated close decisions, and added age-based rechecks for persisted operator choices. A changed route is observable through `fft_split_info()`.
+- On one C550 the two-version FP32 film step dropped from 1284.0 to 812.8 microseconds. Eight-layer FP32 step and field times rose 0.58% and 4.58%, while the FP64 step fell 0.30%. The 12 aged records were remeasured and replayed, including two deliberately misdirected choices restored to fused.
+- Added [same-session film comparisons](test/metax/results/v0.20/film-baseline.csv), [independent cold starts](test/metax/results/v0.20/cold-summary.csv), [stale-record experiments](test/metax/results/v0.20/fft-recheck.csv) and the [V20 report and roadmap](reports/v0.20/).
+
 ## 2027-01-01 · V19 persistent route decisions, FP32 workspaces and eight-layer FFTs
 
 - Added validated cross-process route records, single-precision plan and workspace sharing, probe buffer reuse and a second eight-layer fused kernel. Preserved [V18 at 592465d](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.18-frozen).

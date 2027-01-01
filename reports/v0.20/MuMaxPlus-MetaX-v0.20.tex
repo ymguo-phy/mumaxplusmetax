@@ -1,0 +1,326 @@
+% !TEX program = xelatex
+\documentclass[lang=cn,10pt]{elegantbook}
+
+\title{MuMax+ 沐曦开发报告}
+\subtitle{V0.20 薄膜步进、八层布局与 FFT 选路}
+\author{MuMax+ MetaX 独立移植项目}
+\institute{ymguo-phy/mumaxplusmetax}
+\date{2027 年 1 月 1 日}
+\version{0.20}
+\bioinfo{实测源码}{2024a22}
+\extrainfo{C550 单卡对照实验与移植路线图　｜　对照版本 V0.19}
+\setcounter{tocdepth}{2}
+\definecolor{coverlinecolor}{HTML}{5C246A}
+\logo{mumux.pdf}
+\cover{Spin3D-Meron-PurpleGreen.png}
+
+\begin{document}
+\maketitle
+\frontmatter
+\tableofcontents
+\mainmatter
+
+\chapter{移植路线图与主要结论}
+
+\textbf{单精度薄膜已超过回退前的速度，八层网格仍需按精度选布局。} C550 主对照中，512×256×1 的完整步进由 1284.0 降至 812.8 微秒，耗时下降 36.70\%，六轮均更快。128×64×8 的双精度步进耗时下降 0.30\%，单精度却增加 0.58\%。两种精度都能在新进程中发现并改写人为设置的过期误选。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[structurecolor,very thick] (0,0)--(0,-4.20);
+\draw[black!50,thick,dashed,->] (0,-4.20)--(0,-8.40);
+\draw[structurecolor,thick,fill=structurecolor] (0,0.00) circle (0.095);
+\node[anchor=east,text=structurecolor,font=\small\bfseries] at (-.25,0.00) {V0.3–V0.10};
+\node[anchor=east,text=structurecolor,font=\footnotesize] at (-.25,-0.46) {已完成};
+\node[anchor=west,text=structurecolor,font=\bfseries] at (.29,0.00) {接通沐曦后端};
+\node[anchor=west,font=\small] at (.29,-0.46) {运行时、随机数、FFT、积分器和规则薄膜交换场};
+\draw[structurecolor,thick,fill=structurecolor] (0,-1.40) circle (0.095);
+\node[anchor=east,text=structurecolor,font=\small\bfseries] at (-.25,-1.40) {V0.11–V0.16};
+\node[anchor=east,text=structurecolor,font=\footnotesize] at (-.25,-1.86) {已完成};
+\node[anchor=west,text=structurecolor,font=\bfseries] at (.29,-1.40) {验证退磁场与完整步进};
+\node[anchor=west,font=\small] at (.29,-1.86) {修复 mcFFT，加入网格调优、力矩融合与工作区共享};
+\draw[structurecolor,thick,fill=structurecolor] (0,-2.80) circle (0.095);
+\node[anchor=east,text=structurecolor,font=\small\bfseries] at (-.25,-2.80) {V0.17–V0.19};
+\node[anchor=east,text=structurecolor,font=\footnotesize] at (-.25,-3.26) {已完成};
+\node[anchor=west,text=structurecolor,font=\bfseries] at (.29,-2.80) {分解式 FFT 与选路持久化};
+\node[anchor=west,font=\small] at (.29,-3.26) {融合 8、12、16 层外轴变换，复用单精度计划与频谱};
+\draw[coverlinecolor,thick,fill=coverlinecolor] (0,-4.20) circle (0.095);
+\draw[coverlinecolor] (0,-4.20) circle (0.16);
+\node[anchor=east,text=coverlinecolor,font=\small\bfseries] at (-.25,-4.20) {V0.20};
+\node[anchor=east,text=coverlinecolor,font=\footnotesize] at (-.25,-4.66) {当前版本};
+\node[anchor=west,text=coverlinecolor,font=\bfseries] at (.29,-4.20) {薄膜整步融合与 FFT 选路复测};
+\node[anchor=west,font=\small] at (.29,-4.66) {融合六级更新，比较八层布局，复测并改写过期决策};
+\draw[green!38!black,thick,fill=white] (0,-5.60) circle (0.095);
+\node[anchor=east,text=green!38!black,font=\small\bfseries] at (-.25,-5.60) {V0.21};
+\node[anchor=east,text=green!38!black,font=\footnotesize] at (-.25,-6.06) {建议};
+\node[anchor=west,text=green!38!black,font=\bfseries] at (.29,-5.60) {按整步代价选择布局};
+\node[anchor=west,font=\small] at (.29,-6.06) {先查单精度八层求场回退，再比较探测成本与整步收益};
+\draw[green!38!black,thick,fill=white] (0,-7.00) circle (0.095);
+\node[anchor=east,text=green!38!black,font=\small\bfseries] at (-.25,-7.00) {V0.22};
+\node[anchor=east,text=green!38!black,font=\footnotesize] at (-.25,-7.46) {建议};
+\node[anchor=west,text=green!38!black,font=\bfseries] at (.29,-7.00) {改进三维批量平面 FFT};
+\node[anchor=west,font=\small] at (.29,-7.46) {从双精度 128×64×16 入手，比较批次、工作区与整步耗时};
+\draw[black!65,thick,fill=white] (0,-8.40) circle (0.095);
+\node[anchor=east,text=black!65,font=\small\bfseries] at (-.25,-8.40) {后续};
+\node[anchor=east,text=black!65,font=\footnotesize] at (-.25,-8.86) {待评估};
+\node[anchor=west,text=black!65,font=\bfseries] at (.29,-8.40) {扩大适用范围};
+\node[anchor=west,font=\small] at (.29,-8.86) {评估交换与 DMI 邻域复用，分开验证热噪声和多子晶格};
+\end{tikzpicture}
+\caption{MuMax+ 沐曦移植路线图。实心为已交付，空心为规划}
+\end{figure}
+
+\section{怎样使用这一版}
+
+\textbf{均匀薄膜}可先保留默认融合开关，用固定步长和同一初态比较全程耗时。若模型含热噪声、材料分区或时间回调，先检查实际命中次数。
+
+\textbf{三维批量任务}应区分新进程首次建模和后续稳态步进。重复扫描同一网格可复用磁盘决策。短任务需把探测成本算在内，长任务更看重每步节省的时间。
+
+\textbf{版本边界}　本报告覆盖 MuMax+ 的沐曦后端，保留 CUDA 作交叉验证。路线图中的后续版本是工程建议。MuMax3 的独立移植不计入本次进度。
+
+\chapter{单精度薄膜步进}
+
+\section{与回退前的版本同卡比较}
+
+V0.19 上一轮的 512×256×1 薄膜步进比 V0.18 慢 2.47\%。为检验这次改动能否追回差距，在本轮 C550 上重新运行三个版本。六轮覆盖全部六种启动顺序，每轮每项计时 11 次。奇数边长的 513×257×1 另作检查。
+
+\begin{table}[htbp]
+\centering
+\caption{单精度薄膜的耗时中位数（微秒）与 V0.20 的降幅}
+\small
+\begin{tabular}{llrrrrrr}
+\toprule
+平面网格 & 任务 & V0.18 & V0.19 & V0.20 & 较 19 & 较 18 & 胜 19\\
+\midrule
+512×256 & 整步 & 1289.8 & 1289.5 & 808.9 & 37.27\% & 37.29\% & 6/6\\
+512×256 & 求场 & 116.2 & 115.9 & 116.1 & -0.21\% & 0.03\% & 1/6\\
+513×257 & 整步 & 1954.7 & 1950.4 & 1447.1 & 25.81\% & 25.97\% & 6/6\\
+513×257 & 求场 & 222.3 & 222.5 & 222.6 & -0.06\% & -0.14\% & 2/6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+本轮 V0.18 与 V0.19 的规则薄膜仅相差 0.3 微秒，未重现上轮 2.47\% 的差距。V0.20 对两个基线均有提升。以 V0.19 为准，规则薄膜和奇数薄膜的步进速度分别为原来的 1.59 倍和 1.35 倍，交换运行顺序后仍逐轮领先。两组各 78 步均命中融合，包含每轮两步预热。独立求场的耗时略有增加。
+
+\section{固定 FFT 选路后，只切换积分器}
+
+规则薄膜的每个积分步包含六次力矩求值。V0.20 在退磁场裁剪、均匀交换场和 LLG 力矩的同一个内核中，完成下一阶段的加权更新与归一化。中间自旋在两块临时场间交替读写，前五个导数供后续复用，最后一次直接写回。这样可省去三个分量的初态复制和六次独立更新内核，六次退磁场卷积仍然执行。
+
+\begin{table}[htbp]
+\centering
+\caption{512×256×1 的 V0.20 融合开关对照，每组 6 轮各 9 次，单位为微秒}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+任务 & 关闭融合 & 开启融合 & 耗时降幅 & 开启更快\\
+\midrule
+求场 & 119.4 & 119.5 & -0.12\% & 2/6\\
+整步 & 1297.5 & 826.0 & 36.34\% & 6/6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+固定同一 FFT 方案后，开启融合使整步耗时下降 36.34\%。独立求场未获得同样收益。每档另记录 108 次带事件的步进卷积，裁剪阶段中位数从 43.01 增至 49.92 微秒。这一阶段承担了额外更新工作。事件计时不包括全部积分器操作，不能用它代替整步计时。
+
+\section{什么情况下会回到普通积分器}
+
+融合限单精度、单个标准铁磁方程、固定步长 Dormand–Prince 和符合条件的开放边界均匀薄膜。动态参数、温度、冻结单元、DMI、空间掩膜、其他场项或自适应积分均走常规计算。改变参数后会重新检查。切换方法时若右端项求值失败，求解器保留原来的方法和系数表。
+
+\chapter{八层网格的布局选择}
+
+\section{两种布局分别快在哪里}
+
+固定 128×64×8 网格和融合路径，交替运行旧布局和紧凑布局。两组实验各六轮，每轮每项九个样本。
+
+\begin{table}[htbp]
+\centering
+\caption{强制融合下的两种布局，单位为微秒，正值表示紧凑布局更快}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+精度 & 任务 & 旧布局 & 紧凑布局 & 耗时降幅 & 紧凑更快\\
+\midrule
+FP64 & 求场 & 219.7 & 219.3 & 0.21\% & 5/6\\
+FP64 & 整步 & 1735.4 & 1734.4 & 0.06\% & 3/6\\
+FP32 & 求场 & 124.1 & 124.3 & -0.14\% & 1/6\\
+FP32 & 整步 & 1122.8 & 1124.1 & -0.11\% & 2/6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+紧凑布局的整步耗时在两种精度下都与旧版相差不足 0.12\%，没有一种布局能稳定胜出。
+
+\section{六次独立冷启动能否选对}
+
+每轮用新进程和空缓存。先自动选择，再强制测试两种布局。非融合选择与平局不计入一致率。
+
+\begin{table}[htbp]
+\centering
+\caption{独立探测选中的布局次数、与实测胜者一致的轮数及紧凑布局降幅}
+\small
+\begin{tabular}{llrrrrr}
+\toprule
+精度 & 任务 & 选旧版 & 选紧凑 & 紧凑胜 & 一致 & 降幅\\
+\midrule
+FP32 & 整步 & 5 & 1 & 3/6 & 2/6 & -0.29\%\\
+FP32 & 求场 & 5 & 1 & 3/6 & 2/6 & -4.26\%\\
+FP64 & 整步 & 0 & 6 & 3/6 & 3/6 & 0.08\%\\
+FP64 & 求场 & 0 & 6 & 5/6 & 5/6 & 0.25\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+单精度六次中五次选旧版，双精度六次均选紧凑。探针与整步胜者分别只在两轮和三轮一致。
+
+\section{误选增加了多少整步耗时}
+
+\begin{table}[htbp]
+\centering
+\caption{由强制布局计时估算的额外耗时。加测列为探测增至十轮的次数}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+精度 & 融合轮数 & 加测 & 按探针选 & 固定旧版 & 固定紧凑\\
+\midrule
+FP64 & 6 & 6/6 & 0.11\% & 0.10\% & 0.11\%\\
+FP32 & 6 & 6/6 & 0.21\% & 0.08\% & 0.27\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+用各策略对应的整步中位数之和除以逐轮较小值之和，再减一。仅计融合轮次，事后参照偏乐观。单精度固定旧布局的估计代价最低。
+
+探针覆盖原生与两种融合布局的六种排列。两布局相差不超过慢者的 5\% 时追加四轮，取中位耗时较小者。替代原生方案还需耗时下降超过 5\%。
+
+探针测量脉冲卷积，整步还包含交换场、力矩与状态更新。每个精度仅六次独立选择。
+
+\chapter{FFT 选路如何自动纠偏}
+
+\section{跨进程保留决策，遇到过期记录再测}
+
+V0.20 将选路记录放在独立的 \texttt{route20} 文件中。旧版可继续读取自己的记录。新进程首次读取记录时，默认复测写入时间已满 24 小时、或时间戳超前逾 5 分钟的决策。候选卷积还需通过数值检查。复测成功后更新磁盘记录，后续模型仍可复用进程内的选择。
+
+同一精度的主对照中，每个网格仅第一轮从空缓存开始，另外五轮在新进程读取先前的选择。两种精度各有 6 次首次写入、30 次跨进程命中、36 次同进程复用。 命中记录中的探测时间来自首次选路，不重复计入后续开销。
+
+\section{把一次可控的误选写入缓存副本}
+
+主测试结束后，复制六个网格的决策。在 96×48×12 的副本中人为指定跨步变换 \texttt{strided}，并把其历史计时设为 0.001 微秒。其他五个网格保持原有选择。先在新进程读取，再把这些副本的修改时间移早七天，使用另一个进程复测，最后重新启动进程核对写回结果。
+
+\begin{table}[htbp]
+\centering
+\caption{过期前后的选择与本次探测耗时。只有首两行人为改写了决策}
+\small
+\begin{tabular}{ll llrr}
+\toprule
+网格 & 精度 & 复测前 & 写回后 & 改选 & 毫秒\\
+\midrule
+96×48×12 & FP32 & strided & fused & 是 & 27.74\\
+96×48×12 & FP64 & strided & fused & 是 & 38.33\\
+128×64×16 & FP32 & fused & fused & 否 & 28.11\\
+128×64×16 & FP64 & fused & fused & 否 & 43.88\\
+128×64×8 & FP32 & 融合紧凑 & 融合紧凑 & 否 & 26.44\\
+128×64×8 & FP64 & 融合紧凑 & 融合紧凑 & 否 & 38.70\\
+512×256×1 & FP32 & tiled & tiled & 否 & 13.12\\
+512×256×1 & FP64 & tiled & tiled & 否 & 24.97\\
+128×64×12 & FP32 & fused & fused & 否 & 23.34\\
+128×64×12 & FP64 & fused & fused & 否 & 36.55\\
+96×48×16 & FP32 & fused & fused & 否 & 20.80\\
+96×48×16 & FP64 & fused & fused & 否 & 34.10\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+12 份记录均触发复测并成功重读。两份人为误选都改回融合卷积，其余 10 份保留原选择。独立冷启动时，96×48×12 在两种精度下也都连续六次选中融合卷积。单、双精度的探测耗时中位数分别为 23.14 和 34.42 毫秒。
+
+\textbf{使用边界}　复测针对算子选择，FFT 网格缓存独立管理。已建模型不会在运行中自动换路。模拟记录只用来验证触发、改写和重读，不能据此估计生产环境的误选概率或加速幅度。
+
+\chapter{六组网格的端到端对照}
+
+\section{整步、独立求场与缓存命中后的首次使用}
+
+每个精度各跑六轮，奇数轮 V0.19 先运行，偶数轮 V0.20 先运行。稳态整步和独立求场各合并 66 个样本取中位数。每次求场样本取连续八次的平均耗时。缓存首用取第 2 至 6 轮从建模到首次求场的中位数。全部降幅按旧版耗时减去新版耗时，再除以旧版耗时计算。
+
+\begin{table}[htbp]
+\centering
+\caption{C550 整步中位数（微秒）与耗时降幅，负值表示新版较慢}
+\small
+\begin{tabular}{llrrrrrr}
+\toprule
+网格 & 精度 & V0.19 & V0.20 & 整步 & 胜出 & 求场 & 缓存首用\\
+\midrule
+96×48×12 & FP32 & 1080.4 & 1080.6 & -0.02\% & 3/6 & -0.47\% & 0.01\%\\
+96×48×12 & FP64 & 1955.5 & 1953.6 & 0.10\% & 4/6 & -0.19\% & 0.19\%\\
+128×64×16 & FP32 & 1673.8 & 1673.9 & -0.01\% & 4/6 & 0.08\% & -0.42\%\\
+128×64×16 & FP64 & 3015.6 & 3026.7 & -0.37\% & 3/6 & 0.19\% & -0.18\%\\
+128×64×8 & FP32 & 1109.7 & 1116.2 & -0.58\% & 1/6 & -4.58\% & -0.50\%\\
+128×64×8 & FP64 & 1731.3 & 1726.2 & 0.30\% & 6/6 & 0.49\% & -0.14\%\\
+512×256×1 & FP32 & 1284.0 & 812.8 & 36.70\% & 6/6 & -0.11\% & 0.04\%\\
+512×256×1 & FP64 & 2307.6 & 2305.1 & 0.11\% & 4/6 & 0.30\% & 0.37\%\\
+128×64×12 & FP32 & 1343.3 & 1343.6 & -0.02\% & 4/6 & -0.17\% & -0.32\%\\
+128×64×12 & FP64 & 2453.0 & 2446.0 & 0.28\% & 6/6 & 0.19\% & 0.21\%\\
+96×48×16 & FP32 & 1189.5 & 1190.5 & -0.08\% & 2/6 & -0.06\% & 0.04\%\\
+96×48×16 & FP64 & 2224.0 & 2220.8 & 0.14\% & 4/6 & 0.23\% & 0.39\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+单精度薄膜约为原速度的 1.58 倍。逐次删去任一轮后，速度比仍在 1.578 至 1.581 之间。双精度 128×64×16 的整步耗时增加 0.37\%，删去任一轮后仍较慢。
+
+\textbf{八层单精度的回退值得保留为下一版基准。} 主对照的两种精度下，V0.19 均选旧布局，V0.20 均选紧凑布局。单精度探针中紧凑布局耗时仅少 0.49\%，但主对照中整步和独立求场分别慢 0.58\% 与 4.58\%。
+
+在此网格建议先用 \texttt{MUMAXPLUS\_FFT8=legacy} 复测。表 3.1 与表 3.2 的差幅不同，布局无法单独解释全部回退。
+
+\section{短任务与长任务如何取舍}
+
+单精度薄膜在缓存命中后，首次使用加一步约为原速度的 1.008 倍，加 256 步约为 1.444 倍。八层网格首次从空缓存建模时，新版单、双精度分别多用 3.42 和 7.31 毫秒。这一差值各只有一次配对观察。
+
+HTML 可切换网格、精度和任务长度。估算时逐轮将缓存首用时间与指定步数的稳态时间相加，再取五轮中位数。估算不含进程启动、输出或自适应拒步。256 步的精度检查与该估算分开执行。
+
+\section{下一轮验证重点}
+
+建议 V0.21 对接近平局的候选增加短步进对照，先验证单精度八层能否恢复独立求场性能，并保留双精度收益。三维强制算子对照中，融合方案相对分块转置在十组网格与精度组合的 60 轮步进中全部胜出。后续优先优化融合路径的批量平面 FFT。
+
+\chapter{正确性、复现与交付}
+
+\section{设备与数值误差}
+
+主设备为单张沐曦 C550 16 GB，MXMACA 3.10.2，mxcc 1.0.0。对照设备为 RTX 5070 Ti。两台设备的单、双精度均通过 V0.19 的 439 项与 V0.20 的 487 项回归。C550 单精度另通过 353 项专项检查，含切换方法失败后的恢复测试。专项与回归有重叠。CUDA 每版每精度另通过 81 项上游退磁场和周期边界检查。
+
+主测试用边长 3 纳米的立方单元、0.1 T 轴向偏场和 10 飞秒固定步长，初态为归一化非均匀磁化。每个精度在表 5.1 所列的前四种网格分别比较第 0、1、8、32、64、128 和 256 步，共 56 个 C550 轨迹点。
+
+两版轨迹的磁化分量最大绝对差为单精度 $7.75\times10^{-7}$、双精度 $1.44\times10^{-15}$，按各网格 V0.19 的能量绝对值峰值归一化，能量差峰值分别为 $7.82\times10^{-8}$ 和 0。262144 单元长线两端的脉冲测试中，最大绝对误差分别为 $2.98\times10^{-8}$ T 和 $3.33\times10^{-16}$ T。上述数值只覆盖本次模型与时间范围。
+
+\section{切换版本与诊断}
+
+在完整仓库中指定后端和编译版本，两个版本分别构建。下例要求已经安装 MXMACA 和项目依赖。对照脚本需要可用的沐曦设备。不同源码请使用独立构建目录，避免旧绑定复用已改变的对象布局。
+
+\begin{verbatim}
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V20
+export MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+bash test/metax/verify.sh
+\end{verbatim}
+
+\begin{table}[htbp]
+\centering
+\caption{常用选项。在新进程建模前设置，测试后清除覆盖值}
+\small
+\begin{tabular}{p{5cm}p{7.4cm}}
+\toprule
+环境变量 & 用途\\
+\midrule
+\texttt{MUMAXPLUS\_FILM\_RK} & 默认 1，设为 0 关闭薄膜积分融合。\\
+\texttt{MUMAXPLUS\_FFT\_RECHECK} & 默认 auto。always 在读盘时复测，off 关闭按年龄复测。进程内命中仍可复用。\\
+\texttt{MUMAXPLUS\_FFT\_SPLIT} & 默认 auto。设为 fused 可单独比较融合布局。\\
+\texttt{MUMAXPLUS\_FFT8} & 自动选路时 auto 比较两种布局。强制 fused 时 auto 指紧凑布局，legacy 指旧布局。\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{离线复核}
+
+实测源码为 \href{https://github.com/ymguo-phy/mumaxplusmetax/commit/2024a226ac2be2386b99e0120539d2c40d08fb77}{2024a22}，对照基线见 \href{https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.19-frozen}{V0.19 冻结标签}。用 Python 3.10 或更新版本在交付包根目录执行下列命令，第一条检查原始采样和全部派生表，第二条输出报告数表。离线复核不重新计时。
+
+\begin{verbatim}
+python -I -B test/metax/results/v0.20/check_release.py
+python -I -B reports/v0.20/roadmap_data.py
+\end{verbatim}
+\end{document}

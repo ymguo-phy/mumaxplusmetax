@@ -2,6 +2,48 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.20 单精度薄膜积分与 FFT 复测
+
+[PDF 报告](reports/v0.20/MuMaxPlus-MetaX-v0.20.pdf) · [离线 HTML](reports/v0.20/MuMaxPlus-MetaX-v0.20.html) · [路线图](reports/v0.20/MuMaxPlus-MetaX-v0.20-Roadmap.png) · [可编辑源稿](reports/v0.20/MuMaxPlus-MetaX-v0.20.tex) · [完整测量](test/metax/results/v0.20/) · [冻结 V0.19](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.19-frozen)
+
+[实测源码 2024a22](https://github.com/ymguo-phy/mumaxplusmetax/commit/2024a226ac2be2386b99e0120539d2c40d08fb77) 在同一份源码中编译 V19、V20。单精度薄膜另编译 V18，复核跨版本的执行顺序。冻结标签指向 `b212ab4`，用于重建上一版原始环境。直接用 CMake 或 pip 时默认仍为 BASELINE。
+
+本次 C550 主对照的单精度 512×256×1 步进耗时下降 36.70%。128×64×8 在双精度下下降 0.30%，在单精度下增加 0.58%，后者独立求场耗时增加 4.58%。对单精度八层模型，建议先在新进程中设 `MUMAXPLUS_FFT8=legacy` 与默认值对照。详细见[独立冷启动](test/metax/results/v0.20/cold-rounds.csv)与[布局代价估算](test/metax/results/v0.20/layout-cost.csv)。
+
+### 同卡复现
+
+如需在已配置的 MXMACA 3.10.2 和 Python 3.12 环境中重复本次流程，可下载[原始验证输入包](https://raw.githubusercontent.com/ymguo-phy/mumaxplusmetax/5783297c2a2e34a5f16fc1a2f7ec3795376cd741/C550-V020-2024a226ac2b-input.zip)。SHA256 为 `b3b1060874cd5e23c23c41b651c7da392a9d0884c893fd3518f3246db3e66ab3`。校验后解压到独立目录，保留验证本及六个分片。验证本会建立虚拟环境并安装依赖。运行全部单元后，等待 `V20_FINAL passed passed` 和内核空闲再下载最终 ZIP，核对后按平台操作关闭计费实例。
+
+#### 命令行方式
+
+在完整仓库根目录按下文准备 MXMACA、Python 环境和 pybind11。请给不同提交分配独立目录，开始对照前清除其他 MUMAXPLUS 调优覆盖值。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V20
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d "$PWD/v20-build-XXXXXXXX")"
+export MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+bash test/metax/verify.sh
+MUMAXPLUS_VARIANT=V18 MUMAXPLUS_FP_PRECISION=SINGLE bash test/metax/check.sh compile
+python -I -B test/metax/compare_film20_baseline.py METAX "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/film.json"
+python -I -B test/metax/compare_cold20.py METAX "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/cold.json"
+```
+
+主计时比较 V19 和 V20，按精度各执行 6 轮，独立进程交替启动，两版各自从空缓存开始。补测的第一条 Python 命令为单精度两种薄膜执行三版全排列，第二条命令执行两种精度的独立冷启动及同网格布局对照。两条命令均要求新的输出文件。计时结果随设备、环境与负载而变。
+
+### 开关与观察方法
+
+- `MUMAXPLUS_FILM_RK=1` 默认启用。单个标准铁磁方程、固定步长 DormandPrince、单精度、规则开放薄膜及均匀交换等条件同时满足时才融合。设 `0` 保留旧积分路径。可比较调用 `solver.steps` 前后 `mx._cpp.film_rk_steps()` 的线程内计数差。
+- 默认 `MUMAXPLUS_FFT_SPLIT=auto` 与 `MUMAXPLUS_FFT8=auto` 允许八层布局比较。要隔离布局，设置 `MUMAXPLUS_FFT_SPLIT=fused`，在两个新进程分别设置 `MUMAXPLUS_FFT8=legacy` 和 `auto`，此时后者表示紧凑布局。请从 `mx._cpp.fft_split_info()` 核对最终路径和 `fft8`。
+- `MUMAXPLUS_FFT_RECHECK=auto` 对超过或等于 24 小时、或时间戳超前超过 5 分钟的磁盘决策重新计时。`always` 表示每次实际读盘时重测。`off` 只关闭按年龄复测。均不替换已运行模型或绕过进程内命中。V20 独立保存 `route20-*.fft`。选路失败或缓存不可用时保留通用计算路径。
+- `fft_split_info()` 中 `recheck` 说明原因，`previous_selected` 和 `previous_fft8` 保存复测前选择。`corrected` 指选择改变。`fft8_trials_us`、`fft8_rounds` 保存布局计时与轮数。磁盘命中时 `probe_ms` 是历史值，`validation_ms` 是这次核验的时间。
+
+### 复核已有结果
+
+在仓库或交付包根目录使用 Python 3.10 以上版本，执行 `python -I -B test/metax/results/v0.20/check_release.py`。检查程序仅依赖标准库，逐字节比对原始 JSON 导出的数表。使用 `python -I -B reports/v0.20/roadmap_data.py` 可重算报告数表。
+
+在 `reports/v0.20` 目录使用 XeLaTeX 连续编译两次 `MuMaxPlus-MetaX-v0.20.tex`，然后运行 `python -I -B make_reader.py`。离线 HTML 来自相同正文和表格，内含 PDF 及交互数据。打开 HTML 后可以下载 PDF 和 84 组任务对照数据。
+
 ## V0.19 选路缓存、单精度显存与 8 层网格
 
 [开发报告](reports/v0.19/MuMaxPlus-MetaX-v0.19.pdf) · [LaTeX 源稿](reports/v0.19/MuMaxPlus-MetaX-v0.19.tex) · [主对照](test/metax/results/v0.19/fft-summary.csv) · [跨进程记录](test/metax/results/v0.19/fft-cache.csv) · [短任务估算](test/metax/results/v0.19/workloads.csv) · [8 层算子对照](test/metax/results/v0.19/fft8-summary.csv) · [显存记录](test/metax/results/v0.19/profile/) · [离线复核](test/metax/results/v0.19/check_release.py)
