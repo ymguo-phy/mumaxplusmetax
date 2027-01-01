@@ -3,6 +3,16 @@
 This independent port follows [mumax/plus at 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d).
 Each build variant includes earlier changes. The default for direct builds is BASELINE.
 
+## 2027-01-01 · V21 complete-step FFT selection and plane batches
+
+- Preserved [V20](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.20-frozen) at `9746000`. Measured the V20 and V21 builds of `c611deb` and used the separate `12279ec` worker for the additional FP32 V19/V20/V21 comparison.
+- Compared one, three and six batches of occupied planes for eligible 8-, 12- and 16-layer magnets. Retained the contiguous tensor layout and reused a compatible shared work area.
+- Guarded the eight-layer FP32 field decision with a 2% margin. Timed real fixed steps for qualifying static models, restoring magnetization and time between trials. Required at least four wins in six rounds and more than 2% lower median time to replace the reference. Stored measured samples for later processes. See [build options and limitations](METAX.md).
+- Retained [the first C550 run](test/metax/results/v0.21/pilot/) at `0efa3a4`, which showed a 2.42% FP32 eight-layer step regression. Fused the six static volume updates with torque evaluation in the second run.
+- Added 56 tests covering cache validation, forced controls, changes to solver eligibility and callbacks. Added [independent batch controls](test/metax/results/v0.21/planes-summary.csv), [three-version cold starts](test/metax/results/v0.21/eight-summary.csv) and [cost estimates](test/metax/results/v0.21/workloads.csv) including the extra warmup time.
+
+- On the C550 the revised 128×64×8 FP32 median step fell from 1281.49 to 927.03 microseconds (27.66% less time). Independent cold starts confirmed the steady-state gain against both V19 and V20, with an initial calibration cost of about 71 ms. Field-only execution did not improve. All ten 3D grid/precision pairs retained the full batch. See the [report](reports/v0.21/MuMaxPlus-MetaX-v0.21.pdf).
+
 ## 2027-01-01 · V20 film steps, layout timing and cache rechecks
 
 - Kept [V19](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.19-frozen) at `b212ab4`. Tested both build variants from `2024a22`.

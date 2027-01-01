@@ -2,6 +2,43 @@
 
 本分支基于 [mumax/plus 的 20d8980](https://github.com/mumax/plus/commit/20d8980f3edfddfb1952f0f4bdfad92478d3ba0d)，使用原版 Python API。直接调用 CMake 或 pip 时默认选择 CUDA。这里的检查脚本默认选择 METAX。
 
+## V0.21 三维平面 FFT 与完整积分步选路
+
+[PDF](reports/v0.21/MuMaxPlus-MetaX-v0.21.pdf) · [离线 HTML](reports/v0.21/MuMaxPlus-MetaX-v0.21.html) · [路线图](reports/v0.21/MuMaxPlus-MetaX-v0.21-Roadmap.png) · [LaTeX 源稿](reports/v0.21/MuMaxPlus-MetaX-v0.21.tex) · [验证数据](test/metax/results/v0.21/)
+
+[V0.20 冻结标签](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.20-frozen)指向 `9746000`。两个变体由[同一提交](https://github.com/ymguo-phy/mumaxplusmetax/commit/c611debf278bf6af37172a92e3b1ac5c9122526c)编译，单精度八层补测在原目录增加 V19，使用[独立脚本](https://github.com/ymguo-phy/mumaxplusmetax/commit/12279ec9ec041504cac4db3c0afb5a92e2603d5c)。以下命令从包含两个脚本的 V0.21 发布版运行，保持其他性能选项未设置。请为不同源码使用独立构建目录。
+
+```bash
+git submodule update --init --recursive
+export MUMAXPLUS_BACKEND=METAX MUMAXPLUS_VARIANT=V21
+export MUMAXPLUS_BUILD_ROOT="$(mktemp -d "$PWD/v21-build-XXXXXXXX")"
+export MUMAXPLUS_ROUNDS=6 MUMAXPLUS_REPEATS=11
+bash test/metax/verify.sh
+python -I -B test/metax/compare_planes21.py METAX "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/planes.json"
+MUMAXPLUS_VARIANT=V19 MUMAXPLUS_FP_PRECISION=SINGLE bash test/metax/check.sh compile
+python -I -B test/metax/compare_eight21.py METAX "$MUMAXPLUS_BUILD_ROOT" "$MUMAXPLUS_BUILD_ROOT/eight.json"
+```
+
+### 如何选用
+
+在新进程中、创建任何磁体前设置环境变量。构建变体默认为 BASELINE，需显式指定 V21。普通用法保留 `auto`。
+
+- `MUMAXPLUS_FFT_STEP=auto` 仅对已选择融合卷积的规则 8、12、16 层三维体，且单方程、静态均匀材料、零热噪声、无额外力矩、固定步长 Dormand–Prince 等条件全部满足时启用。自动卷积候选限 32768 至 262144 个物理单元、规则双倍填充等条件。薄膜、动态回调、非均匀材料、自适应步长及其他不满足条件的路径沿用原求场选择。启用 FFT 事件采集会延后首次调优。
+- 选中融合卷积的静态三维模型默认把每级 RK 线性组合和归一化合到交换、退磁裁剪和力矩计算中。`MUMAXPLUS_FFT_STAGE=off` 关闭这一改动，保留整步选路，便于消融对照。两档的调优记录互相隔离。`fft_step_info()["stage_fused"]` 指示已选的更新方式。
+- `MUMAXPLUS_FFT_STEP=off` 可避开首次步进调优，例如只跑一两个步的独立作业。`always` 在新执行器中忽略已有整步缓存。默认借用 `MUMAXPLUS_FFT_CACHE` 绝对目录，求场记录为 `route21-*.fft`，整步记录为 `step21-*.fft`。默认过期时间为 24 小时。`MUMAXPLUS_FFT_RECHECK=always` 同时复测求场与整步。`off` 关闭过期复测，仍核对键、校验和与候选列表。
+- 对受支持模型，设 `MUMAXPLUS_FFT_SPLIT=fused` 并指定 `MUMAXPLUS_FFT_CHUNKS=1`、`3` 或 `6` 可强制整批、分量批或半分量批，此时不搜索。单个内层计划分别处理 3z、z 或 z/2 个平面。强制八层融合时 `MUMAXPLUS_FFT8=legacy` 取旧布局，`auto` 取紧凑布局。在自动选路中 `auto` 允许比较两种布局。不要把强制分批与自动选路混用。
+- 执行后用 `mumaxplus._cpp.fft_split_info()` 查看最近建成的求场计划，用 `mumaxplus._cpp.fft_step_info()` 查看当前线程最近一次 RK 步的决定。区分 `source` 为 `probe`、`disk`、`off`、`forced`、`fallback` 或 `skip`。`trials_us` 在命中缓存时是原始六轮计时，`tune_ms` 是该执行器首次调优或回放核对的时间，不能在后续每步重复累加。
+
+### 如何解读结果
+
+第一轮[源码 0efa3a4](https://github.com/ymguo-phy/mumaxplusmetax/commit/0efa3a4adddd6cf6e86d1dd589ec23695cae2cb7)只改变选路与分批，C550 上 128×64×8 单精度步时增加 2.42%。[首次测试数据](test/metax/results/v0.21/pilot/)可单独核验。第二轮把三维积分阶段更新并入力矩计算，主对照的单精度步时从 1281.49 降到 927.03 微秒，每轮均快，耗时下降 27.66%，双精度下降 20.67%。每次清空缓存的三版本复测中，单精度稳态步时相对 V19 和 V20 分别下降 27.54% 和 27.53%，同一组独立求场相对 V20 慢 0.50%。两次开机分别测量自身基线。
+
+五个三维网格在两种精度下均选择整批。八层单精度首次整步调优约 71 毫秒。按空缓存补测估算，约 200 步后累计耗时才赶上 V20，小任务建议对比 `MUMAXPLUS_FFT_STEP=off` 和默认设置。512×256×1 单精度薄膜步时略增 0.15%。这些结论限于本组模型与设备。
+
+主对照在首轮建立两版独立缓存，另外五轮换进程回放。平面与八层补测各自从空缓存启动。先比较 `fft-summary.csv`、`eight-summary.csv` 的逐轮方向，再看 `planes-selection.csv` 和 `planes-summary.csv` 中各强制方案的代价。`workloads.csv` 的估算列包括首次求场和两步预热超出稳态的开销。首次步进代价已经包含调优时间。
+
+在交付包或仓库根目录运行 `python -I -B test/metax/results/v0.21/check_release.py`。该脚本用 Python 3.10 以上版本的标准库核对两台设备的记录并重算统计表。在 `reports/v0.21` 用 XeLaTeX 连续编译两次 `MuMaxPlus-MetaX-v0.21.tex`，再运行 `python -I -B make_reader.py` 即可从同一正文和数据生成离线 HTML。
+
 ## V0.20 单精度薄膜积分与 FFT 复测
 
 [PDF 报告](reports/v0.20/MuMaxPlus-MetaX-v0.20.pdf) · [离线 HTML](reports/v0.20/MuMaxPlus-MetaX-v0.20.html) · [路线图](reports/v0.20/MuMaxPlus-MetaX-v0.20-Roadmap.png) · [可编辑源稿](reports/v0.20/MuMaxPlus-MetaX-v0.20.tex) · [完整测量](test/metax/results/v0.20/) · [冻结 V0.19](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.19-frozen)

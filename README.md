@@ -6,6 +6,8 @@
 
 [中文构建和验证指南](METAX.md) · [Change log](CHANGELOG.md) · [V0.5 reference](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.5-frozen)
 
+V21 times complete, fixed Dormand–Prince steps to choose between full, component and half-component plane batches on eligible 3D magnets. FP32 eight-layer field and step choices are independent. Build with `MUMAXPLUS_VARIANT=V21`. See the [development report](reports/v0.21/MuMaxPlus-MetaX-v0.21.pdf), [offline HTML with job estimates](https://raw.githubusercontent.com/ymguo-phy/mumaxplusmetax/metax-v0.21/reports/v0.21/MuMaxPlus-MetaX-v0.21.html), [roadmap](reports/v0.21/MuMaxPlus-MetaX-v0.21-Roadmap.png), [measurements](test/metax/results/v0.21/) and [frozen V20](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.20-frozen).
+
 V20 fuses FP32 fixed-step film updates, benchmarks both eight-layer layouts and rechecks stale FFT choices on disk. Build with `MUMAXPLUS_VARIANT=V20`. Read the [development report](reports/v0.20/MuMaxPlus-MetaX-v0.20.pdf), download the [offline HTML](https://raw.githubusercontent.com/ymguo-phy/mumaxplusmetax/metax-v0.20/reports/v0.20/MuMaxPlus-MetaX-v0.20.html) or browse the [roadmap](reports/v0.20/MuMaxPlus-MetaX-v0.20-Roadmap.png), [measurements](test/metax/results/v0.20/) and [frozen V19](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.19-frozen).
 
 V19 persists validated FFT operator choices between processes, shares FP32 plans and work areas, and measures two fused kernel layouts on eight-layer grids. Build with `MUMAXPLUS_VARIANT=V19`. See the [guide](METAX.md), [report](reports/v0.19/MuMaxPlus-MetaX-v0.19.pdf), [cold and warm measurements](test/metax/results/v0.19/fft-cache.csv) and [frozen V18](https://github.com/ymguo-phy/mumaxplusmetax/tree/metax-v0.18-frozen).
