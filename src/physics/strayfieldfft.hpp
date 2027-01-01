@@ -15,6 +15,9 @@
 #include "strayfield.hpp"
 #include "strayfieldkernel.hpp"
 
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+struct FilmStage20;
+#endif
 class Field;
 class System;
 class Magnet;
@@ -41,6 +44,9 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
   bool tryFinishLlg(Field& out, const Ferromagnet* magnet) const override;
 #ifdef MUMAXPLUS_V15
   bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const override;
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  bool tryFilmStep(const Ferromagnet*, const ButcherTableau&, real) const override;
+#endif
 #endif
 #endif
 #else
@@ -78,8 +84,13 @@ class StrayFieldFFTExecutor : public StrayFieldExecutor {
 #ifdef MUMAXPLUS_V11
 #ifdef MUMAXPLUS_V15
   bool film_ = false, fuseFilm_ = false;
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  void transform(Field& out, bool add, const Ferromagnet* llg = nullptr,
+                 bool exchange = false, const FilmStage20* stage = nullptr) const;
+#else
   void transform(Field& out, bool add, const Ferromagnet* llg = nullptr,
                  bool exchange = false) const;
+#endif
 #elif defined(MUMAXPLUS_V13)
   void transform(Field& out, bool add, const Ferromagnet* llg = nullptr) const;
 #else

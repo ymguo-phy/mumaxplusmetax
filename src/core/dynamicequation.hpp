@@ -1,6 +1,11 @@
 #pragma once
 
 #include <memory>
+#ifdef MUMAXPLUS_V20
+#include <functional>
+#include "datatypes.hpp"
+class ButcherTableau;
+#endif
 
 class Variable;
 class FieldQuantity;
@@ -16,6 +21,12 @@ class DynamicEquation {
   const Variable* x;
   std::shared_ptr<FieldQuantity> rhs;
   std::shared_ptr<FieldQuantity> noiseTerm;
+
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  // Only supplied by the built-in ferromagnetic torque equation.
+  // False leaves the state untouched and requests the ordinary RK loop.
+  std::function<bool(const ButcherTableau&, real)> tryFilmStep;
+#endif
 
   int ncomp() const;
   Grid grid() const;

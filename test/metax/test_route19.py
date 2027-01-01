@@ -14,8 +14,9 @@ if __name__ == "__main__":
 import mumaxplus as mx
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V19", reason="V19 FFT route cache")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V19", "V20"), reason="V19 FFT route cache")
 CACHE = "MUMAXPLUS_FFT_CACHE"
+ROUTE_FILES = "route20-*.fft" if mx.GPU_VARIANT == "V20" else "route19-*.fft"
 SHAPE = (96, 48, 12)
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 
@@ -48,7 +49,7 @@ def saved(info):
 
 
 def record():
-    path, = Path(os.environ[CACHE]).glob("route19-*.fft")
+    path, = Path(os.environ[CACHE]).glob(ROUTE_FILES)
     assert 0 < path.stat().st_size <= 8192
     return path
 
@@ -94,7 +95,7 @@ def test_policy_key(monkeypatch, key, value):
     monkeypatch.setenv(key, value)
     second, actual = evaluate((128, 64, 8))
     saved(second)
-    assert len(list(old.parent.glob("route19-*.fft"))) == 2
+    assert len(list(old.parent.glob(ROUTE_FILES))) == 2
     np.testing.assert_allclose(actual, ref, atol=TOL, rtol=0)
 
 
@@ -167,7 +168,7 @@ def test_forced_path(monkeypatch):
     monkeypatch.setenv("MUMAXPLUS_FFT_SPLIT", "fused")
     row, _ = evaluate()
     assert row["selected"] == "fused" and row["source"] == "forced"
-    assert not list(Path(os.environ[CACHE]).glob("route19-*.fft"))
+    assert not list(Path(os.environ[CACHE]).glob(ROUTE_FILES))
 
 
 if __name__ == "__main__":

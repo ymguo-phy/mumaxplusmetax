@@ -146,6 +146,14 @@ bool StrayField::tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) co
 }
 #endif
 
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+bool StrayField::tryFilmStep(const Ferromagnet* magnet, const ButcherTableau& tableau,
+                             real dt) const {
+  return magnet_ == magnet && system_ == magnet->system() &&
+         executor_->tryFilmStep(magnet, tableau, dt);
+}
+#endif
+
 Field StrayField::eval() const {
   if (assuredZero()) {
     return Field(system(), ncomp(), 0.0);

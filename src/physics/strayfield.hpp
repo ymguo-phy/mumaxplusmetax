@@ -6,6 +6,9 @@
 #include "fieldquantity.hpp"
 #include "strayfieldkernel.hpp"
 
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+class ButcherTableau;
+#endif
 class Parameter;
 class Magnet;
 class Field;
@@ -67,6 +70,12 @@ class StrayFieldExecutor {
 #ifdef MUMAXPLUS_V15
   // Unlike tryFinishLlg, the destination has no partial field yet.
   virtual bool tryUniformExchangeLlg(Field&, const Ferromagnet*) const { return false; }
+#endif
+
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  virtual bool tryFilmStep(const Ferromagnet*, const ButcherTableau&, real) const {
+    return false;
+  }
 #endif
 
   /** Return the method of the executor. */
@@ -177,6 +186,9 @@ class StrayField : public FieldQuantity {
 #endif
 #ifdef MUMAXPLUS_V15
   bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const;
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  bool tryFilmStep(const Ferromagnet*, const ButcherTableau&, real) const;
+#endif
 #endif
 
   /** Return true if one can be sure that the stray field is exactly zero. */

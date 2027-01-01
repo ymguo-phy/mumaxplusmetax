@@ -27,7 +27,11 @@ inline std::string key(int3 physical, int3 padded) {
   if (id.empty()) return {};
   const char* plan = std::getenv("MUMAXPLUS_FFT_PLAN");
   const char* fft8 = std::getenv("MUMAXPLUS_FFT8");
+#ifdef MUMAXPLUS_V20
+  id = "split20.1|" + id + "x" + std::to_string(physical.z) +
+#else
   id = "split19.1|" + id + "x" + std::to_string(physical.z) +
+#endif
        "|pad=" + std::to_string(padded.x) + "x" + std::to_string(padded.y) +
        "x" + std::to_string(padded.z) + "|plan=" + (plan ? plan : "auto") +
        "|fft8=" + (fft8 ? fft8 : "auto");
@@ -42,7 +46,11 @@ inline std::string key(int3 physical, int3 padded) {
 namespace fs = std::filesystem;
 namespace {
 fs::path target(const std::string& dir, const std::string& key) {
+#ifdef MUMAXPLUS_V20
+  return fs::u8path(dir) / ("route20-" + fftcache::checksum(key) + ".fft");
+#else
   return fs::u8path(dir) / ("route19-" + fftcache::checksum(key) + ".fft");
+#endif
 }
 
 // Reject partial probes. The names, transform lengths and ranking rule are
@@ -61,6 +69,23 @@ bool valid(const Info& row) {
     if (mode && std::string(mode) == "legacy" && row.fft8 != "legacy") return false;
   } else if (row.fft8 != "none") return false;
 
+#ifdef MUMAXPLUS_V20
+  if (depth == 16) {
+    const char* mode = std::getenv("MUMAXPLUS_FFT8");
+    const bool both = !mode || std::string(mode) != "legacy";
+    const auto& measured = row.fft8Trials;
+    if (measured.size() != (both ? 2u : 1u) || !measured.count("legacy") ||
+        (both && !measured.count("auto"))) return false;
+    if (both ? (row.fft8Rounds != 6 && row.fft8Rounds != 10) : row.fft8Rounds != 0)
+      return false;
+    for (const auto& t : measured)
+      if (!fftcache::validTime(t.second / 1000.0)) return false;
+    const std::string layout = both && measured.at("auto") < measured.at("legacy")
+                                   ? "auto" : "legacy";
+    if (trials.at("fused") != measured.at(layout) ||
+        (row.selected == "fused" && row.fft8 != layout)) return false;
+  } else if (!row.fft8Trials.empty() || row.fft8Rounds != 0) return false;
+#endif
   double bound = 0.95 * trials.at("native");
   std::string choice = "native";
   for (const auto& entry : trials) {
@@ -99,9 +124,31 @@ bool read(const std::string& dir, const std::string& key, Info& info) {
         !(in >> row.selected >> row.fft8 >> row.probeMs)) return false;
     while (in >> label) {
       double us;
-      if (!(in >> us) || !row.trials.emplace(label, us).second) return false;
+      if (!(in >> us)) return false;
+#ifdef MUMAXPLUS_V20
+      if (label == "layout_legacy" || label == "layout_auto") {
+        if (!row.fft8Trials.emplace(label.substr(7), us).second) return false;
+        continue;
+      }
+      if (label == "layout_rounds") {
+        if (row.fft8Rounds || (us != 6 && us != 10)) return false;
+        row.fft8Rounds = static_cast<int>(us);
+        continue;
+      }
+#endif
+      if (!row.trials.emplace(label, us).second) return false;
     }
     if (!in.eof() || !valid(row)) return false;
+#ifdef MUMAXPLUS_V20
+    // Read timing records without changing their timestamp. A fresh process
+    // challenges day-old decisions, or future dates from a displaced clock.
+    const auto stamp = fs::last_write_time(path);
+    const auto now = fs::file_time_type::clock::now();
+    if (stamp <= now - std::chrono::hours(24) || stamp > now + std::chrono::minutes(5))
+      info.recheck = "expired";
+    info.fft8Trials = std::move(row.fft8Trials);
+    info.fft8Rounds = row.fft8Rounds;
+#endif
     info.selected = std::move(row.selected);
     info.fft8 = std::move(row.fft8);
     info.trials = std::move(row.trials);
@@ -127,6 +174,11 @@ void write(const std::string& dir, const std::string& key, Info& info) {
     out << key << '\n' << std::setprecision(std::numeric_limits<double>::max_digits10)
         << info.selected << ' ' << info.fft8 << ' ' << info.probeMs << '\n';
     for (const auto& t : info.trials) out << t.first << ' ' << t.second << '\n';
+#ifdef MUMAXPLUS_V20
+    for (const auto& t : info.fft8Trials)
+      out << "layout_" << t.first << ' ' << t.second << '\n';
+    if (info.fft8Rounds) out << "layout_rounds " << info.fft8Rounds << '\n';
+#endif
     const auto data = fftcache::checksum(out.str()) + "\n" + out.str();
     if (data.size() > fftcache::maxBytes) return;
     const auto path = target(dir, key);

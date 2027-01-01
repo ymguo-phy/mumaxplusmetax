@@ -84,13 +84,9 @@ __global__ void k_apply_sheet(complex* __restrict__ m,
 // No intermediate exchange field: load the centre spin once, apply the
 // same ordered stencil and bias as k_uniformFilmExchange, then add demag.
 // No writes alias the spin buffer. Eligibility is checked at each LLG call.
-__global__ void k_sheet_llg(CuField out, const real* __restrict__ src,
-                            FilmIndex index, int cells, CuField m, int n,
-                            real wx, real wy, real msat, real3 bias,
-                            real alpha, real gamma) {
-  const int i = blockIdx.x * blockDim.x + threadIdx.x;
-  if (i >= n)
-    return;
+__device__ inline real3 sheetTorque(const real* src, FilmIndex index, int cells,
+                                    CuField m, int n, real wx, real wy, real msat,
+                                    real3 bias, real alpha, real gamma, int i) {
   const int nx = index.width;
   const int y = index.row(i), x = i - y * nx;
   const int j = i + y * index.gap;
@@ -108,6 +104,44 @@ __global__ void k_sheet_llg(CuField out, const real* __restrict__ src,
   h.x += src[j];
   h.y += src[size_t(cells) + j];
   h.z += src[size_t(2) * cells + j];
-  out.setVectorInCell(i, spinops::llgTorque(center, h, alpha, gamma));
+  return spinops::llgTorque(center, h, alpha, gamma);
 }
+
+__global__ void k_sheet_llg(CuField out, const real* __restrict__ src,
+                            FilmIndex index, int cells, CuField m, int n,
+                            real wx, real wy, real msat, real3 bias,
+                            real alpha, real gamma) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  out.setVectorInCell(i, sheetTorque(src, index, cells, m, n, wx, wy, msat,
+                                     bias, alpha, gamma, i));
+}
+
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+// Crop and evaluate the pure film RHS once. The new derivative is the
+// last nonzero term of every DP row. Keep the scalar product rounding
+// and summation order used in the generic k_updateRKStage kernel.
+__global__ void k_filmStep20(CuField derivative, const real* __restrict__ src,
+                             FilmIndex index, int cells, FilmStage20 stage,
+                             int n, real wx, real wy, real msat, real3 bias,
+                             real alpha, real gamma) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n)
+    return;
+  const real3 d = sheetTorque(src, index, cells, stage.spin, n, wx, wy, msat,
+                              bias, alpha, gamma, i);
+  if (stage.save)
+    derivative.setVectorInCell(i, d);
+  real3 v = stage.prior.accumulate(i, stage.initial.vectorAt(i));
+  v.x += RKTerms::product(stage.weight, d.x);
+  v.y += RKTerms::product(stage.weight, d.y);
+  v.z += RKTerms::product(stage.weight, d.z);
+  real norm2 = 0;
+  norm2 += v.x * v.x;
+  norm2 += v.y * v.y;
+  norm2 += v.z * v.z;
+  stage.next.setVectorInCell(i, rsqrt(norm2) * v);
+}
+#endif
 }  // namespace

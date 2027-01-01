@@ -13,6 +13,11 @@
 #include "local_dmi.hpp"
 #include "magnetoelasticfield.hpp"
 #include "zeeman.hpp"
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#include "stt.hpp"
+#include "thermalnoise.hpp"
+#include "volumeoptions.hpp"
+#endif
 #ifdef MUMAXPLUS_V10
 #include "mumaxworld.hpp"
 #endif
@@ -114,15 +119,13 @@ Field evalEffectiveField(const Ferromagnet* magnet) {
   return evalEffectiveFieldImpl(magnet, nullptr);
 }
 
-Field evalFieldForLlg(const Ferromagnet* magnet, bool& fused) {
-  fused = false;
-  const bool allow = fuseLlgEnabled();
 #ifdef MUMAXPLUS_V15
+static bool canFuseUniformLlg(const Ferromagnet* magnet) {
   // This path consumes the magnetization directly. Never skip a callback or
   // another field contribution. A change in material or mask takes effect
   // even when the magnet already owns a planned FFT.
   const int3 s = magnet->grid().size();
-  if (allow && (s.z > 1 || (s.z == 1 && s.x > 1 && s.y > 1)) &&
+  return (s.z > 1 || (s.z == 1 && s.x > 1 && s.y > 1)) &&
       !demagFieldAssuredZero(magnet) && canUseUniformExchange(magnet) &&
       !magnet->alpha.isDynamic() && magnet->alpha.isUniform() &&
       !magnet->gamma.isDynamic() && magnet->gamma.isUniform() &&
@@ -130,7 +133,29 @@ Field evalFieldForLlg(const Ferromagnet* magnet, bool& fused) {
       magnetBiasFieldAssuredZero(magnet) && strayFieldsAssuredZero(magnet) &&
       inhomoDmiAssuredZero(magnet) && magnetoelasticAssuredZero(magnet) &&
       homoAfmExchangeAssuredZero(magnet) && homoDmiAssuredZero(magnet) &&
-      atmExchangeAssuredZero(magnet)) {
+      atmExchangeAssuredZero(magnet);
+}
+#endif
+
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+bool tryFilmStep20(const Ferromagnet* magnet, const ButcherTableau& tableau, real dt) {
+  // All terms must be independent of stage time. Recheck after every step:
+  // a user can change a material, a field or the demag method in place.
+  const auto size = magnet->grid().size();
+  if (size.z != 1 || size.x < 2 || size.y < 2 ||
+      !volumeOption("MUMAXPLUS_FILM_RK") || !fuseLlgEnabled() ||
+      !thermalNoiseAssuredZero(magnet) || !spinTransferTorqueAssuredZero(magnet) ||
+      !canFuseUniformLlg(magnet))
+    return false;
+  return magnet->getStrayField(magnet)->tryFilmStep(magnet, tableau, dt);
+}
+#endif
+
+Field evalFieldForLlg(const Ferromagnet* magnet, bool& fused) {
+  fused = false;
+  const bool allow = fuseLlgEnabled();
+#ifdef MUMAXPLUS_V15
+  if (allow && canFuseUniformLlg(magnet)) {
     Field torque(magnet->system(), 3);
     if (magnet->getStrayField(magnet)->tryUniformExchangeLlg(torque, magnet)) {
       fused = true;

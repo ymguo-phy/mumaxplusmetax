@@ -36,9 +36,28 @@
 #endif
 #ifdef MUMAXPLUS_V15
 #include "mumaxworld.hpp"
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#include "butchertableau.hpp"
+#include "rkfusion.hpp"
+
+// The ordinary FFT path uses a null stage. State views are only used
+// while the owning fields are alive in the synchronous submission loop.
+struct FilmStage20 {
+  CuField spin, initial, next;
+  RKTerms prior;
+  real weight;
+  bool save;
+};
+#endif
 #include "strayfieldfilm.cuh"
 #include "volumeexchange.cuh"
 #include "fftprofile.cuh"
+#ifdef MUMAXPLUS_V20
+namespace fftprofile {
+static thread_local unsigned long long filmSteps = 0;
+unsigned long long filmRKSteps20() { return filmSteps; }
+}  // namespace fftprofile
+#endif
 #endif
 
 #if FP_PRECISION == SINGLE
@@ -422,6 +441,11 @@ class DeferredFFT final : public StrayFieldExecutor {
   bool tryUniformExchangeLlg(Field& out, const Ferromagnet* magnet) const override {
     return planned().tryUniformExchangeLlg(out, magnet);
   }
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  bool tryFilmStep(const Ferromagnet* m, const ButcherTableau& b, real dt) const override {
+    return planned().tryFilmStep(m, b, dt);
+  }
+#endif
 #endif
 #endif
 
@@ -752,8 +776,44 @@ bool StrayFieldFFTExecutor::tryUniformExchangeLlg(Field& out, const Ferromagnet*
   return true;
 }
 
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+bool StrayFieldFFTExecutor::tryFilmStep(const Ferromagnet* magnet,
+                                         const ButcherTableau& tableau, real dt) const {
+  if (!fuseFilm_)
+    return false;
+  // Fixed Dormand-Prince: row 6 is the accepted solution, no k6 needed.
+  // The original state remains immutable until the very last kernel.
+  // Two alternating scratch states isolate all neighbour reads. Five
+  // derivatives suffice because k5 is consumed directly at the endpoint.
+  const Field& initial = magnet->magnetization()->field();
+  Field a(system_, 3), b(system_, 3);
+  std::array<Field, 5> k;
+  for (auto& field : k)
+    field = Field(system_, 3);
+  for (int i = 0; i < 6; ++i) {
+    const auto& row = tableau.rkMatrix[i+1];
+    RKTerms prior{};
+    for (int j = 0; j < i; ++j) {
+      if (row[j] != 0)
+        prior.terms[prior.count++] = {dt * row[j], k[j].device_ptr(0),
+                                      k[j].device_ptr(1), k[j].device_ptr(2)};
+    }
+    const Field& spin = i == 0 ? initial : (i % 2 ? a : b);
+    const Field& next = i == 5 ? initial : (i % 2 ? b : a);
+    FilmStage20 stage{spin.cu(), initial.cu(), next.cu(), prior, dt * row[i], i < 5};
+    // On the final stage no derivative is stored. k1 is omitted by row 6.
+    transform(k[i < 5 ? i : 1], true, magnet, true, &stage);
+  }
+  ++fftprofile::filmSteps;
+  return true;
+}
+
+void StrayFieldFFTExecutor::transform(Field& out, bool add, const Ferromagnet* llg,
+                                      bool exchange, const FilmStage20* stage) const {
+#else
 void StrayFieldFFTExecutor::transform(Field& out, bool add,
                                       const Ferromagnet* llg, bool exchange) const {
+#endif
 #else
 void StrayFieldFFTExecutor::transform(Field& out, bool add,
                                       const Ferromagnet* llg) const {
@@ -789,7 +849,11 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
   fftprofile::Call profile(kernel_, llg ? "llg" : add ? "add" : "field", exchange);
 #endif
   if (const Ferromagnet* mag = magnet_->asFM()) {
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+    auto m = stage ? stage->spin : mag->magnetization()->field().cu();
+#else
     auto m = mag->magnetization()->field().cu();
+#endif
     auto ms = mag->msat.cu();
 #ifdef MUMAXPLUS_V15
     if (film_) {
@@ -918,6 +982,15 @@ void StrayFieldFFTExecutor::transform(Field& out, bool add) const {
                    llg->gamma.getUniformValue());
         return;
       }
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+      if (stage) {
+        cudaLaunch(n, k_filmStep20, out.cu(), result, filmIndex(nx, shape.x - nx),
+                   cells, *stage, n, wx, wy, llg->msat.getUniformValue(),
+                   llg->mumaxWorld()->biasMagneticField, llg->alpha.getUniformValue(),
+                   llg->gamma.getUniformValue());
+        return;
+      }
+#endif
       cudaLaunch(n, k_sheet_llg, out.cu(), result, filmIndex(nx, shape.x - nx),
                  cells, m, n, wx, wy, llg->msat.getUniformValue(),
                  llg->mumaxWorld()->biasMagneticField, llg->alpha.getUniformValue(),

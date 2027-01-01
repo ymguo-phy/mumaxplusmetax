@@ -8,6 +8,9 @@
 #ifdef MUMAXPLUS_V19
 #include "ffteight19.cuh"
 #include "fftroute19.cuh"
+#ifdef MUMAXPLUS_V20
+#include "fftbalance20.hpp"
+#endif
 #endif
 #endif
 
@@ -424,6 +427,22 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
   };
 
 #ifdef MUMAXPLUS_V19
+#ifdef MUMAXPLUS_V20
+  // Only the first eligible model per thread/scope consults disk. A forced
+  // recheck remains an in-process hit for subsequent equivalent models.
+  const char* refresh = std::getenv("MUMAXPLUS_FFT_RECHECK");
+  const std::string recheck = refresh ? refresh : "auto";
+  if (automatic && recheck != "auto" && recheck != "always" && recheck != "off")
+    throw std::invalid_argument("MUMAXPLUS_FFT_RECHECK must be auto, always or off");
+  auto challenge = [&](const std::string& reason) {
+    Info old = std::move(info);
+    info = Info{};
+    info.xyz = old.xyz;
+    info.previousSelected = std::move(old.selected);
+    info.previousFft8 = std::move(old.fft8);
+    info.recheck = reason;
+  };
+#endif
   const std::string scope = automatic ? fftroute19::directory() : "";
   const std::string policy = fftplan16::mode() + "/" + eight;
   auto remember = [&]() {
@@ -437,13 +456,27 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
         info = entry.result;
         info.source = "memory";
         info.validationMs = 0;
+#ifdef MUMAXPLUS_V20
+        info.recheck = info.previousSelected = info.previousFft8 = "none";
+        info.corrected = false;
+#endif
         return activate(acquire(info.selected));
       }
     }
   }
   const auto lookup = TuneClock::now();
   const std::string key = scope.empty() ? "" : fftroute19::key(s,p);
-  const bool cached = automatic && fftroute19::read(scope, key, info);
+  bool cached = automatic && fftroute19::read(scope, key, info);
+#ifdef MUMAXPLUS_V20
+  if (cached) {
+    if (recheck == "always" || (recheck == "auto" && info.recheck == "expired")) {
+      challenge(recheck == "always" ? "always" : "expired");
+      cached = false;
+    } else {
+      info.recheck = "none";
+    }
+  }
+#endif
   // A native decision has no alternative code or data layout to validate.
   if (cached && info.selected == "native") {
     info.source = "disk";
@@ -493,16 +526,17 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
     checkCufftResult(ifftExec(backward, spectrum, ref));
   };
 
+  auto split = [&](const std::shared_ptr<Plan>& candidate) {
+    cudaLaunch(cells/2, k_seed_split, data, cells/2, cells/2);
+    candidate->run(data, spectrum, candidate->tiled ? transposed : k);
+  };
   // A replay must pass the same impulse test as a new candidate. Never
   // restore a handle, address, dimension or tensor from an external file.
   auto evaluate = [&](const std::shared_ptr<Plan>& candidate, double* us) {
     if (!candidate) return false;
     if (candidate->tiled)
       transpose(transposed, static_cast<const VolumePair*>(k), bins, length, length, bins, pairs);
-    auto run = [&]() {
-      cudaLaunch(cells/2, k_seed_split, data, cells/2, cells/2);
-      candidate->run(data, spectrum, candidate->tiled ? transposed : k);
-    };
+    auto run = [&]() { split(candidate); };
     try {
       int fail = 0;
       checkProbe(cudaMemcpyAsync(bad, &fail, sizeof(int), cudaMemcpyHostToDevice, stream));
@@ -530,15 +564,75 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
       remember();
       return activate(candidate);
     }
+#ifdef MUMAXPLUS_V20
+    challenge("validation");
+#else
     info = Info{};
     info.xyz = {p.x,p.y,p.z};
+#endif
   }
 #endif
+#ifdef MUMAXPLUS_V20
+  // The first live split candidate is timed alongside the native reference.
+  // Make a private probe plan so layout changes never affect a live model.
+  native();
+#else
   if (automatic) info.trials["native"] = bench(native);
   else native();
+#endif
 
   for (const std::string name : {"fused", "tiled", "strided"}) {
     if ((!automatic && mode != name) || (name == "fused" && !supportsFusion(s.z))) continue;
+#ifdef MUMAXPLUS_V20
+    if (automatic && !info.trials.count("native")) {
+      // Fused on supported volumes, tiled on films and other volumes.
+      // Never hold multiple candidate plans or a second transpose scratch.
+      auto candidate = make(name, p, pair);
+      if (!candidate) continue;
+      const bool eightLayer = name == "fused" && s.z == 8;
+      candidate->legacy8 = eightLayer;
+      const bool first = evaluate(candidate, nullptr);
+      bool second = false;
+      if (eightLayer && eight == "auto") {
+        candidate->legacy8 = false;
+        second = evaluate(candidate, nullptr);
+      }
+      if (!first && !second) continue;
+
+      auto sample = [&](int slotIndex) {
+        candidate->legacy8 = eightLayer && first && slotIndex == 1;
+        const auto begin = TuneClock::now();
+        for (int i = 0; i < 3; ++i) {
+          if (!slotIndex) native();
+          else split(candidate);
+        }
+        checkProbe(cudaStreamSynchronize(stream));
+        return std::chrono::duration<double,std::micro>(TuneClock::now()-begin).count()/3;
+      };
+      try {
+        const auto result = fftbalance20::measure(first && second, sample);
+        info.trials["native"] = result.native;
+        info.trials[name] = result.first;
+        if (eightLayer) {
+          info.fft8Rounds = result.layoutRounds;
+          info.fft8 = first ? "legacy" : "auto";
+          info.fft8Trials[info.fft8] = result.first;
+          if (first && second) {
+            info.fft8Trials["auto"] = result.second;
+            if (result.second < result.first) {
+              info.fft8 = "auto";
+              info.trials[name] = result.second;
+            }
+          }
+        }
+      } catch (const Plan::Rejected&) {
+        skipRejectedPlan();
+        // Restore the native output before checking another candidate.
+        native();
+      }
+      continue;
+    }
+#endif
 #ifdef MUMAXPLUS_V19
     if (name == "fused" && s.z == 8) {
       info.fft8 = eight;
@@ -576,6 +670,9 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
     info.source = "fallback";
     return activate({});
   }
+#ifdef MUMAXPLUS_V20
+  if (!info.trials.count("native")) info.trials["native"] = bench(native);
+#endif
   info.source = "probe";
   double cutoff = 0.95*info.trials.at("native");
   for (const auto& trial : info.trials)
@@ -586,6 +683,10 @@ std::shared_ptr<Plan> select(int3 s, int3 p, bool supported, cufftHandle forward
   info.probeMs = std::chrono::duration<double,std::milli>(TuneClock::now()-start).count();
 #ifdef MUMAXPLUS_V19
   if (info.selected != "fused") info.fft8 = "none";
+#ifdef MUMAXPLUS_V20
+  info.corrected = info.recheck != "none" &&
+                   (info.previousSelected != info.selected || info.previousFft8 != info.fft8);
+#endif
   fftroute19::write(scope, key, info);
   remember();
 #else

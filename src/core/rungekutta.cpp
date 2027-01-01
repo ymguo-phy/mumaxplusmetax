@@ -92,6 +92,19 @@ void RungeKuttaStepper::step() {
     return;
   }
 #ifdef MUMAXPLUS_V04
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+  // This specialization has no adaptive error estimate or intermediate
+  // callbacks. Commit solver time only after the final row is submitted.
+  if (solver_->equations().size() == 1 && !solver_->hasAdaptiveTimeStep() &&
+      solver_->getRungeKuttaMethod() == RKmethod::DORMAND_PRINCE) {
+    const auto& eq = solver_->equations().front();
+    const real dt = solver_->timestep();
+    if (eq.tryFilmStep && eq.tryFilmStep(butcher_, dt)) {
+      solver_->setTime(solver_->time() + dt);
+      return;
+    }
+  }
+#endif
   const auto initialEvaluations = solver_->parameterEvaluations_;
   const auto canReuseEndpoint = [&]() {
     return solver_->getRungeKuttaMethod() == RKmethod::DORMAND_PRINCE &&

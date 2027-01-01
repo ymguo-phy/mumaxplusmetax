@@ -15,6 +15,12 @@ struct Info {
 #ifdef MUMAXPLUS_V19
   std::string cacheStatus = "off", fft8 = "none";
   double validationMs = 0;
+#ifdef MUMAXPLUS_V20
+  std::string recheck = "none", previousSelected = "none", previousFft8 = "none";
+  bool corrected = false;
+  std::map<std::string,double> fft8Trials;
+  int fft8Rounds = 0;
+#endif
 #endif
 #ifdef MUMAXPLUS_V18
   bool sharedWorkspace = false;

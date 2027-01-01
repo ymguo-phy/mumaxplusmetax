@@ -42,6 +42,10 @@ py::dict runtimeDevice() {
 
 PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
   m.attr("FP_PRECISION") = FP_PRECISION;
+#ifdef MUMAXPLUS_V20
+  m.def("film_rk_steps", &fftprofile::filmRKSteps20,
+        "Count fused fixed film steps submitted on this thread.");
+#endif
   m.def("synchronize", &synchronizeGpu, "Wait for the MuMax+ stream.");
   m.def("runtime_device", &runtimeDevice, "Identify the device used by this extension.");
 #ifdef MUMAXPLUS_V15
@@ -87,6 +91,14 @@ PYBIND11_MODULE(MUMAX_MODULE_NAME, m) {
     out["cache_status"] = i.cacheStatus;
     out["fft8"] = i.fft8;
     out["validation_ms"] = i.validationMs;
+#ifdef MUMAXPLUS_V20
+    out["recheck"] = i.recheck;
+    out["previous_selected"] = i.previousSelected;
+    out["previous_fft8"] = i.previousFft8;
+    out["corrected"] = i.corrected;
+    out["fft8_trials_us"] = i.fft8Trials;
+    out["fft8_rounds"] = i.fft8Rounds;
+#endif
 #endif
 #ifdef MUMAXPLUS_V18
     out["shared_workspace"] = i.sharedWorkspace;

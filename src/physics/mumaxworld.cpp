@@ -9,6 +9,9 @@
 #include "datatypes.hpp"
 #include "dynamicequation.hpp"
 #include "elastodynamics.hpp"
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+#include "effectivefield.hpp"
+#endif
 #include "ferromagnet.hpp"
 #include "gpubuffer.hpp"
 #include "grid.hpp"
@@ -165,6 +168,14 @@ void MumaxWorld::resetTimeSolverEquations(FM_Field torque) const {
     DynamicEquation eq(
         magnet->magnetization(), std::shared_ptr<FieldQuantity>(torque(magnet).clone()),
         std::shared_ptr<FieldQuantity>(thermalNoiseQuantity(magnet).clone()));
+#if defined(MUMAXPLUS_V20) && FP_PRECISION == SINGLE
+    const auto standard = torque.target<decltype(&torqueQuantity)>();
+    if (standard && *standard == &torqueQuantity) {
+      eq.tryFilmStep = [magnet](const ButcherTableau& tableau, real dt) {
+        return tryFilmStep20(magnet, tableau, dt);
+      };
+    }
+#endif
     equations.push_back(eq);
   }
 

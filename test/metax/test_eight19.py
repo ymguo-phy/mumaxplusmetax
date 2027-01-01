@@ -7,7 +7,7 @@ import mumaxplus as mx
 from mumaxplus.util.constants import MU0
 
 
-pytestmark = pytest.mark.skipif(mx.GPU_VARIANT != "V19", reason="V19 eight-layer FFT")
+pytestmark = pytest.mark.skipif(mx.GPU_VARIANT not in ("V19", "V20"), reason="V19 eight-layer FFT")
 TOL = 2e-5 if mx.FP_PRECISION == "SINGLE" else 1e-11
 LAYOUTS = ("legacy", "auto")
 

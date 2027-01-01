@@ -13,6 +13,11 @@ struct Sample {
   std::array<double, 5> us;
 };
 
+#ifdef MUMAXPLUS_V20
+// Counts submitted full-film steps for the calling thread, without a device sync.
+unsigned long long filmRKSteps20();
+#endif
+
 void start(int maxCalls);
 std::vector<Sample> stop();
 
